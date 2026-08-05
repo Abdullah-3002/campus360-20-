@@ -28,10 +28,15 @@ class HasAnyAppPermission(BasePermission):
         self.permission_names = permission_names
 
     def has_permission(self, request, view):
+        user = request.user
+        if not user or not user.is_authenticated:
+            return False
+        if user.is_superuser or getattr(user, 'user_type', None) == 'admin':
+            return True
         names = getattr(view, 'required_permissions', None) or self.permission_names
         if not names:
             return False
-        return any(user_has_permission(request.user, p) for p in names)
+        return any(user_has_permission(user, p) for p in names)
 
 
 def require_permission(perm_name):

@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import Department, DegreeProgram, Semester, Course, ProgramCourse
+from .models import Department, DegreeProgram, Semester, Course, ProgramCourse, AcademicPolicy
 
 
 class DepartmentSerializer(serializers.ModelSerializer):
@@ -77,3 +77,14 @@ class ProgramCourseCreateSerializer(serializers.Serializer):
     prerequisite_codes = serializers.ListField(
         child=serializers.CharField(max_length=20), required=False, default=list,
     )
+
+
+class AcademicPolicySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AcademicPolicy
+        fields = [
+            'policy_id', 'min_sgpa_pass', 'min_sgpa_probation',
+            'min_cgpa_graduation', 'max_consecutive_probation',
+            'max_course_attempts', 'updated_at',
+        ]
+        read_only_fields = ['policy_id', 'updated_at']

@@ -9,6 +9,7 @@ const AdmissionFormPage = ({ onCancel, onSubmitted, editApplicationId = null, ha
     const [preferences, setPreferences] = useState([]);
     const [availablePrograms, setAvailablePrograms] = useState([]);
     const [programsLoading, setProgramsLoading] = useState(true);
+    const [programsError, setProgramsError] = useState(null);
     const [showModal, setShowModal] = useState(false);
     const [pendingPref, setPendingPref] = useState(null);
     const [showToast, setShowToast] = useState(false);
@@ -27,12 +28,21 @@ const AdmissionFormPage = ({ onCancel, onSubmitted, editApplicationId = null, ha
         const loadPrograms = async () => {
             if (!token) return;
             setProgramsLoading(true);
+            setProgramsError(null);
             try {
                 const programs = await getAdmissionPrograms(token);
                 setAvailablePrograms(Array.isArray(programs) ? programs : []);
+                if (!programs?.length) {
+                    setProgramsError('No degree programs are open for admission right now. Please contact the admissions office.');
+                }
             } catch (error) {
                 console.error('Failed to load programs:', error);
                 setAvailablePrograms([]);
+                setProgramsError(
+                    error.response?.data?.error
+                    || error.response?.data?.detail
+                    || 'Could not load programs. Please refresh and try again.'
+                );
             } finally {
                 setProgramsLoading(false);
             }
@@ -52,6 +62,13 @@ const AdmissionFormPage = ({ onCancel, onSubmitted, editApplicationId = null, ha
             saveFormDraft(user.user_id, 'application', { preferences });
         }
     }, [preferences, user?.user_id]);
+
+    const getSelectedProgramIds = () => new Set(preferences.map((p) => String(p.program_id)));
+
+    const getSelectablePrograms = () => {
+        const taken = getSelectedProgramIds();
+        return availablePrograms.filter((p) => !taken.has(String(p.program_id)));
+    };
 
     const getSelectedProgram = (programId) => {
         return availablePrograms.find(p => String(p.program_id) === String(programId));
@@ -233,18 +250,29 @@ const AdmissionFormPage = ({ onCancel, onSubmitted, editApplicationId = null, ha
                         <strong>Program Preferences:</strong> Select your 1st preference first, then optionally add 2nd and 3rd preferences in order. Admission type is Regular by default.
                     </div>
                 </div>
+                {programsError && (
+                    <div className="error-message" style={{ marginBottom: '16px', padding: '12px', background: '#fee2e2', borderRadius: '8px', color: '#b91c1c' }}>
+                        {programsError}
+                    </div>
+                )}
                     <div className="two-column-grid">
                         <div className="field-group">
                             <label className="field-label">Pick a Program <span className="required">*</span></label>
                             <select 
                                 className="field-input field-select" 
                                 value={formData.program}
-                                onChange={(e) => setFormData({...formData, program: e.target.value})}
-                                disabled={programsLoading || availablePrograms.length === 0}
+                                onChange={(e) => setFormData({ ...formData, program: e.target.value })}
+                                disabled={programsLoading}
                             >
-                                <option value="">{programsLoading ? 'Loading programs...' : 'Select Program'}</option>
-                                {availablePrograms.map(program => (
-                                    <option key={program.program_id} value={program.program_id}>
+                                <option value="">
+                                    {programsLoading
+                                        ? 'Loading programs...'
+                                        : getSelectablePrograms().length === 0
+                                            ? 'No programs available'
+                                            : 'Select Program'}
+                                </option>
+                                {getSelectablePrograms().map(program => (
+                                    <option key={program.program_id} value={String(program.program_id)}>
                                         {program.program_name} ({program.department_name})
                                     </option>
                                 ))}

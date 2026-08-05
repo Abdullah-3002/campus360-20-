@@ -23,8 +23,13 @@ import FeesListingPage from './Pages/FeesListingPage';
 import ComplaintsListingPage from './Pages/ComplaintsListingPage';
 import AdmissionsReviewPage from './Pages/AdmissionsReviewPage';
 import CredentialsPage from './Pages/CredentialsPage';
+import RepeatRequestsPage from './Pages/RepeatRequestsPage';
+import TeacherCourseManagementPage from './Pages/TeacherCourseManagementPage';
 import AuditLogPage from './Pages/AuditLogPage';
 import RolePermissionsPage from './Pages/RolePermissionsPage';
+import AcademicStandingPage from './Pages/AcademicStandingPage';
+import AcademicPolicyPage from './Pages/AcademicPolicyPage';
+import GraduationAuditPage from './Pages/GraduationAuditPage';
 import SemestersPage from './Pages/SemestersPage';
 import ChangePasswordPage from '../applicant/Pages/ChangePasswordPage';
 
@@ -51,14 +56,19 @@ const AdminDashboard = () => {
             children: [
                 { id: 'academics', label: 'Departments & Programs', permissions: ['academics.view_department', 'academics.view_program', 'academics.view_course'] },
                 { id: 'semesters', label: 'Semesters', permission: 'academics.view_program' },
+                { id: 'academic-policy', label: 'Academic Policy', permission: 'academics.view_program' },
             ]
         },
         { id: 'credentials', label: 'Create Credentials', icon: <ShieldIcon size={20} />, permission: 'accounts.create_credentials' },
         { id: 'faculty', label: 'Faculty', icon: <UserIcon size={20} />, permission: 'faculty.view_faculty' },
+        { id: 'teacher-courses', label: 'Teacher Courses', icon: <ClipboardIcon size={20} />, permission: 'faculty.view_faculty' },
         { id: 'admissions', label: 'Admissions', icon: <FileTextIcon />, permission: 'admissions.view_application' },
         { id: 'students', label: 'Students', icon: <UserIcon size={20} />, permission: 'students.view_student' },
-        { id: 'sections', label: 'Sections', icon: <ClipboardIcon size={20} />, permissions: ['sections.view_section', 'sections.manage_section'] },
+        { id: 'academic-standing', label: 'Academic Standing', icon: <ClipboardIcon size={20} />, permission: 'students.view_student' },
+        { id: 'graduation-audit', label: 'Graduation Audit', icon: <FileTextIcon size={20} />, permission: 'students.view_student' },
+        { id: 'sections', label: 'Course Assignments', icon: <ClipboardIcon size={20} />, permissions: ['academics.view_offering', 'academics.manage_offering'] },
         { id: 'enrollments', label: 'Enrollments', icon: <FileTextIcon />, permission: 'enrollments.view_enrollment' },
+        { id: 'repeat-requests', label: 'Repeat Requests', icon: <FileTextIcon />, permission: 'enrollments.view_enrollment' },
         { id: 'examinations', label: 'Examinations', icon: <FileTextIcon />, permission: 'examinations.view_examination' },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardIcon size={20} />, permission: 'attendance.view_attendance' },
         { id: 'notifications', label: 'Notifications', icon: <BellIcon size={20} />, permissions: ['announcements.view_announcement', 'announcements.manage_announcement'] },
@@ -91,6 +101,11 @@ const AdminDashboard = () => {
                         <SemestersPage />
                     </RequirePermission>
                 } />
+                <Route path="academic-policy" element={
+                    <RequirePermission permission="academics.view_program">
+                        <AcademicPolicyPage />
+                    </RequirePermission>
+                } />
                 <Route path="credentials" element={
                     <RequirePermission permission="accounts.create_credentials">
                         <CredentialsPage />
@@ -99,6 +114,11 @@ const AdminDashboard = () => {
                 <Route path="faculty" element={
                     <RequirePermission permission="faculty.view_faculty">
                         <FacultyListingPage />
+                    </RequirePermission>
+                } />
+                <Route path="teacher-courses" element={
+                    <RequirePermission permission="faculty.view_faculty">
+                        <TeacherCourseManagementPage />
                     </RequirePermission>
                 } />
                 <Route path="admissions" element={
@@ -111,14 +131,29 @@ const AdminDashboard = () => {
                         <StudentsListingPage />
                     </RequirePermission>
                 } />
+                <Route path="academic-standing" element={
+                    <RequirePermission permission="students.view_student">
+                        <AcademicStandingPage />
+                    </RequirePermission>
+                } />
+                <Route path="graduation-audit" element={
+                    <RequirePermission permission="students.view_student">
+                        <GraduationAuditPage />
+                    </RequirePermission>
+                } />
                 <Route path="sections" element={
-                    <RequirePermission permissions={['sections.view_section', 'sections.manage_section']}>
+                    <RequirePermission permissions={['academics.view_offering', 'academics.manage_offering']}>
                         <SectionsListingPage />
                     </RequirePermission>
                 } />
                 <Route path="enrollments" element={
                     <RequirePermission permission="enrollments.view_enrollment">
                         <EnrollmentsListingPage />
+                    </RequirePermission>
+                } />
+                <Route path="repeat-requests" element={
+                    <RequirePermission permission="enrollments.view_enrollment">
+                        <RepeatRequestsPage />
                     </RequirePermission>
                 } />
                 <Route path="examinations" element={

@@ -29,6 +29,7 @@ const AddAcademicInfoPage = ({ onCancel }) => {
     const [submitting, setSubmitting] = useState(false);
     const [uploadingDocs, setUploadingDocs] = useState(false);
     const [loadingDocs, setLoadingDocs] = useState(true);
+    const [fieldErrors, setFieldErrors] = useState({});
     const fileRef = useRef(null);
 
     const authorityOptions = [
@@ -206,11 +207,46 @@ const AddAcademicInfoPage = ({ onCancel }) => {
     const currentYear = new Date().getFullYear();
     const years = Array.from({ length: 30 }, (_, i) => currentYear - i);
 
+    const validateFields = (fields = formFields) => getAcademicRecordError(fields);
+
+    const updateField = (key, value) => {
+        const next = { ...formFields, [key]: value };
+        setFormFields(next);
+        if (fieldErrors[key]) {
+            const errors = validateFields(next);
+            setFieldErrors((prev) => ({ ...prev, [key]: errors[key] || '' }));
+        }
+    };
+
+    const handleFieldBlur = (key) => {
+        const errors = validateFields();
+        setFieldErrors((prev) => ({ ...prev, [key]: errors[key] || '' }));
+    };
+
+    const renderFieldError = (key) => (
+        fieldErrors[key] ? <span className="field-error">{fieldErrors[key]}</span> : null
+    );
+
     const handleSubmit = async () => {
-        const errors = getAcademicRecordError(formFields);
+        const errors = validateFields();
+        setFieldErrors(errors);
         const errorMessages = Object.values(errors).filter(Boolean);
         if (errorMessages.length > 0) {
             alert(errorMessages[0]);
+            return;
+        }
+
+        const level = formFields.qualification_level;
+        const requiredDocTypes = level === 'matric'
+            ? ['matric_marksheet', 'matric_certificate']
+            : level === 'inter'
+                ? ['inter_marksheet', 'inter_certificate']
+                : [];
+        const missingDocs = requiredDocTypes.filter(
+            (t) => !uploadedDocs.some((d) => d.document_type === t)
+        );
+        if (missingDocs.length > 0) {
+            alert('Upload both marksheet and certificate for this qualification before saving the record.');
             return;
         }
 
@@ -281,29 +317,42 @@ const AddAcademicInfoPage = ({ onCancel }) => {
                     <div className="field-group">
                         <label className="field-label">Issuing Authority (Board/University) <span className="required">*</span></label>
                         <select 
-                            className="field-input field-select" 
+                            className={`field-input field-select${fieldErrors.authority ? ' error' : ''}`}
                             value={formFields.authority} 
-                            onChange={(e) => setFormFields({...formFields, authority: e.target.value})}
+                            onChange={(e) => updateField('authority', e.target.value)}
+                            onBlur={() => handleFieldBlur('authority')}
                         >
                             <option value="">Select Authority</option>
                             {authorityOptions.map(board => (
                                 <option key={board.value} value={board.value}>{board.label}</option>
                             ))}
                         </select>
+                        {renderFieldError('authority')}
                     </div>
                     <div className="field-group">
                         <label className="field-label">Qualification Level <span className="required">*</span></label>
                         <select 
-                            className="field-input field-select" 
+                            className={`field-input field-select${fieldErrors.qualification_level ? ' error' : ''}`}
                             value={formFields.qualification_level} 
                             onChange={(e) => {
-                                setFormFields({...formFields, qualification_level: e.target.value, qualification: ''});
+                                const next = { ...formFields, qualification_level: e.target.value, qualification: '' };
+                                setFormFields(next);
+                                if (fieldErrors.qualification_level || fieldErrors.qualification) {
+                                    const errors = validateFields(next);
+                                    setFieldErrors((prev) => ({
+                                        ...prev,
+                                        qualification_level: errors.qualification_level || '',
+                                        qualification: errors.qualification || '',
+                                    }));
+                                }
                             }}
+                            onBlur={() => handleFieldBlur('qualification_level')}
                         >
                             <option value="">Select Level</option>
                             <option value="matric">Matric</option>
                             <option value="inter">Intermediate</option>
                         </select>
+                        {renderFieldError('qualification_level')}
                     </div>
                 </div>
 
@@ -312,9 +361,10 @@ const AddAcademicInfoPage = ({ onCancel }) => {
                         <label className="field-label">Qualification <span className="required">*</span></label>
                         {getQualificationOptions().length > 0 ? (
                             <select 
-                                className="field-input field-select" 
+                                className={`field-input field-select${fieldErrors.qualification ? ' error' : ''}`}
                                 value={formFields.qualification} 
-                                onChange={(e) => setFormFields({...formFields, qualification: e.target.value})}
+                                onChange={(e) => updateField('qualification', e.target.value)}
+                                onBlur={() => handleFieldBlur('qualification')}
                             >
                                 <option value="">Select Qualification</option>
                                 {getQualificationOptions().map(opt => (
@@ -330,16 +380,19 @@ const AddAcademicInfoPage = ({ onCancel }) => {
                                 disabled
                             />
                         )}
+                        {renderFieldError('qualification')}
                     </div>
                     <div className="field-group">
                         <label className="field-label">Institute <span className="required">*</span></label>
                         <input 
                             type="text" 
-                            className="field-input" 
+                            className={`field-input${fieldErrors.institute ? ' error' : ''}`}
                             placeholder="Enter Institute Name" 
                             value={formFields.institute} 
-                            onChange={(e) => setFormFields({...formFields, institute: e.target.value})}
+                            onChange={(e) => updateField('institute', e.target.value)}
+                            onBlur={() => handleFieldBlur('institute')}
                         />
+                        {renderFieldError('institute')}
                     </div>
                 </div>
 
@@ -348,23 +401,27 @@ const AddAcademicInfoPage = ({ onCancel }) => {
                         <label className="field-label">Roll No. <span className="required">*</span></label>
                         <input 
                             type="text" 
-                            className="field-input" 
+                            className={`field-input${fieldErrors.roll_number ? ' error' : ''}`}
                             placeholder="Enter Roll No." 
                             maxLength="20"
                             value={formFields.roll_number}
-                            onChange={(e) => setFormFields({...formFields, roll_number: e.target.value})}
+                            onChange={(e) => updateField('roll_number', e.target.value.replace(/[^A-Za-z0-9-]/g, ''))}
+                            onBlur={() => handleFieldBlur('roll_number')}
                         />
+                        {renderFieldError('roll_number')}
                     </div>
                     <div className="field-group">
                         <label className="field-label">Start Year <span className="required">*</span></label>
                         <select 
-                            className="field-input field-select" 
+                            className={`field-input field-select${fieldErrors.start_year ? ' error' : ''}`}
                             value={formFields.start_year} 
-                            onChange={(e) => setFormFields({...formFields, start_year: e.target.value})}
+                            onChange={(e) => updateField('start_year', e.target.value)}
+                            onBlur={() => handleFieldBlur('start_year')}
                         >
                             <option value="">Select Year</option>
                             {years.map(y => <option key={y} value={y}>{y}</option>)}
                         </select>
+                        {renderFieldError('start_year')}
                     </div>
                 </div>
 
@@ -372,13 +429,15 @@ const AddAcademicInfoPage = ({ onCancel }) => {
                     <div className="field-group">
                         <label className="field-label">End Year <span className="required">*</span></label>
                         <select 
-                            className="field-input field-select" 
+                            className={`field-input field-select${fieldErrors.end_year ? ' error' : ''}`}
                             value={formFields.end_year} 
-                            onChange={(e) => setFormFields({...formFields, end_year: e.target.value})}
+                            onChange={(e) => updateField('end_year', e.target.value)}
+                            onBlur={() => handleFieldBlur('end_year')}
                         >
                             <option value="">Select Year</option>
                             {years.map(y => <option key={y} value={y}>{y}</option>)}
                         </select>
+                        {renderFieldError('end_year')}
                     </div>
                 </div>
 
@@ -387,29 +446,33 @@ const AddAcademicInfoPage = ({ onCancel }) => {
                         <label className="field-label">Obtained Marks <span className="required">*</span></label>
                         <input 
                             type="text" 
-                            className="field-input" 
+                            className={`field-input${fieldErrors.obtained ? ' error' : ''}`}
                             placeholder="e.g. 950" 
                             maxLength="10"
                             value={formFields.obtained}
                             onChange={(e) => {
-                                let val = e.target.value.replace(/\D/g, '');
-                                setFormFields({...formFields, obtained: val});
+                                const val = e.target.value.replace(/\D/g, '');
+                                updateField('obtained', val);
                             }}
+                            onBlur={() => handleFieldBlur('obtained')}
                         />
+                        {renderFieldError('obtained')}
                     </div>
                     <div className="field-group">
                         <label className="field-label">Total Marks <span className="required">*</span></label>
                         <input 
                             type="text" 
-                            className="field-input" 
+                            className={`field-input${fieldErrors.total ? ' error' : ''}`}
                             placeholder="e.g. 1100" 
                             maxLength="10"
                             value={formFields.total}
                             onChange={(e) => {
-                                let val = e.target.value.replace(/\D/g, '');
-                                setFormFields({...formFields, total: val});
+                                const val = e.target.value.replace(/\D/g, '');
+                                updateField('total', val);
                             }}
+                            onBlur={() => handleFieldBlur('total')}
                         />
+                        {renderFieldError('total')}
                     </div>
                 </div>
             </div>

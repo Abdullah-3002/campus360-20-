@@ -11,7 +11,7 @@ _LEGACY_TYPE_PERMISSIONS = {
         'attendance.view_attendance', 'announcements.create_announcement',
         'announcements.view_announcement', 'complaints.view_complaint',
         'complaints.create_complaint', 'faculty.view_own_profile',
-        'students.view_student', 'sections.view_section',
+        'students.view_student', 'academics.view_offering',
     },
     'student': {
         'examinations.view_own_results', 'examinations.view_own_grades',
@@ -21,6 +21,9 @@ _LEGACY_TYPE_PERMISSIONS = {
         'fees.view_own_fees', 'attendance.view_own_attendance',
     },
     'applicant': {'admissions.submit_application', 'admissions.view_own_application'},
+    'finance_officer': {
+        'fees.view_fees', 'fees.manage_fees', 'admissions.view_application',
+    },
 }
 
 
@@ -33,18 +36,24 @@ def get_user_role_names(user) -> list[str]:
 def get_user_permission_names(user) -> set[str]:
     if not user or not user.is_authenticated:
         return set()
+    if user.is_superuser or user.user_type == 'admin':
+        return {'*'}
+    role_names = get_user_role_names(user)
+    if 'Admin' in role_names:
+        return {'*'}
     role_ids = list(UserRole.objects.filter(user=user).values_list('role_id', flat=True))
+    legacy = _LEGACY_TYPE_PERMISSIONS.get(user.user_type, set())
     if not role_ids:
-        legacy = _LEGACY_TYPE_PERMISSIONS.get(user.user_type, set())
         if '*' in legacy:
             return {'*'}
-        return legacy
+        return set(legacy)
     perms = set(
         RolePermission.objects.filter(role_id__in=role_ids)
         .values_list('permission__permission_name', flat=True)
     )
-    if 'Admin' in get_user_role_names(user):
-        return {'*'}
+    # Ensure user_type defaults remain available even if role rows are incomplete
+    if legacy:
+        perms |= legacy
     return perms
 
 
@@ -66,6 +75,7 @@ def ensure_user_role_for_type(user, assigned_by=None):
         'teacher': 'Teacher',
         'student': 'Student',
         'applicant': 'Applicant',
+        'finance_officer': 'Finance Officer',
     }
     role_name = type_to_role.get(user.user_type)
     if not role_name:

@@ -27,7 +27,7 @@ class Examination(models.Model):
     exam_id      = models.AutoField(primary_key=True)
     course       = models.ForeignKey('academics.Course', on_delete=models.CASCADE, related_name='examinations')
     semester     = models.ForeignKey('academics.Semester', on_delete=models.RESTRICT, related_name='examinations')
-    section      = models.ForeignKey('sections.Section', on_delete=models.CASCADE, related_name='examinations')
+    offering     = models.ForeignKey('academics.CourseOffering', on_delete=models.CASCADE, related_name='examinations')
     exam_type    = models.ForeignKey(ExamType, on_delete=models.RESTRICT, related_name='examinations')
     exam_name    = models.CharField(max_length=200)
     exam_date    = models.DateField()
@@ -36,6 +36,10 @@ class Examination(models.Model):
     duration_minutes = models.IntegerField()
     total_marks  = models.DecimalField(max_digits=6, decimal_places=2)
     passing_marks = models.DecimalField(max_digits=6, decimal_places=2)
+    weight_percentage = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True,
+        help_text='Share of final grade (e.g. 10 for 10%). Used for continuous sub-assessments.',
+    )
     created_by   = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
         null=True, blank=True, related_name='created_examinations'
@@ -193,7 +197,7 @@ class MarksEditPermission(models.Model):
     ]
 
     permission_id = models.AutoField(primary_key=True)
-    section = models.ForeignKey('sections.Section', on_delete=models.CASCADE, related_name='marks_edit_permissions')
+    offering = models.ForeignKey('academics.CourseOffering', on_delete=models.CASCADE, related_name='marks_edit_permissions')
     student = models.ForeignKey(
         'students.Student', on_delete=models.CASCADE,
         related_name='marks_edit_permissions',
@@ -219,3 +223,37 @@ class MarksEditPermission(models.Model):
 
     class Meta:
         db_table = 'marks_edit_permission'
+
+
+class OfferingMarksEditRequest(models.Model):
+    """Teacher requests to edit marks for a completed course until final re-submission."""
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected'),
+    ]
+
+    request_id = models.AutoField(primary_key=True)
+    offering = models.ForeignKey(
+        'academics.CourseOffering', on_delete=models.CASCADE,
+        related_name='marks_edit_requests',
+    )
+    faculty = models.ForeignKey(
+        'faculty.Faculty', on_delete=models.CASCADE,
+        related_name='offering_edit_requests',
+    )
+    reason = models.TextField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    requested_at = models.DateTimeField(auto_now_add=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='reviewed_offering_edit_requests',
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    admin_remarks = models.TextField(blank=True)
+
+    class Meta:
+        db_table = 'offering_marks_edit_request'
+
+    def __str__(self):
+        return f'{self.offering_id} edit request ({self.status})'

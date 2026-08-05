@@ -2,12 +2,13 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../../context/AuthContext';
 import { saveApplicantProfile, prepareProfileForBackend } from '../../../services/admissionService';
+import { clearFormDraft } from '../../../utils/formDraft';
 import { HomeIcon } from '../../Icons';
 import AddressFields from './AddressFields';
 import { getSelectionError, getAddressError } from '../../../utils/validation';
 
 const ResidenceDetailsTab = ({ profileData, updateProfile, readOnly = false }) => {
-    const { token } = useAuth();
+    const { token, user } = useAuth();
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errors, setErrors] = useState({});
     const [touched, setTouched] = useState({});
@@ -73,6 +74,7 @@ const ResidenceDetailsTab = ({ profileData, updateProfile, readOnly = false }) =
         try {
             const payload = prepareProfileForBackend(profileData);
             await saveApplicantProfile(payload, token);
+            if (user?.user_id) clearFormDraft(user.user_id, 'profile');
             alert('Address details saved to database successfully!');
             // Clear errors after successful save
             setErrors({});

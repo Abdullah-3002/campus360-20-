@@ -11,13 +11,13 @@ urlpatterns = [
     path('api/academics/', include('academics.urls')),
     path('api/students/', include('students.urls')),
     path('api/faculty/', include('faculty.urls')),
-    path('api/sections/', include('sections.urls')),
     path('api/enrollments/', include('enrollments.urls')),
     path('api/examinations/', include('examinations.urls')),
     path('api/attendance/', include('attendance.urls')),
     path('api/notifications/', include('notifications.urls')),
     path('api/fees/', include('fees.urls')),
     path('api/complaints/', include('complaints.urls')),
+    path('api/dashboard/', include('dashboard.urls')),
 ]
 
 # Serve media files during development

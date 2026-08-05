@@ -5,6 +5,7 @@ export const ROLE_DASHBOARD = {
     student: '/student',
     teacher: '/teacher',
     applicant: '/applicant',
+    finance_officer: '/finance',
 };
 
 export function dashboardPathForRole(userType) {

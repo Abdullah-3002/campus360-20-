@@ -15,6 +15,31 @@ const BLOCKED_LABELS = new Set([
     'accounts.create_credentials',
 ]);
 
+/** Permissions shown in workflow view (role-relevant only). */
+const WORKFLOW_PERMISSIONS = {
+    Teacher: [
+        'academics.view_offering',
+        'examinations.view_examination', 'examinations.enter_marks', 'examinations.view_marks',
+        'examinations.request_marks_edit',
+        'attendance.view_attendance', 'attendance.mark_attendance',
+        'complaints.use_thread_complaint', 'complaints.view_complaint',
+        'announcements.view_announcement',
+        'faculty.view_own_profile',
+    ],
+    Student: [
+        'enrollments.view_own_enrollment',
+        'examinations.view_own_results', 'examinations.view_own_grades',
+        'attendance.view_own_attendance',
+        'fees.view_own_fees',
+        'complaints.view_own_complaint', 'complaints.create_complaint',
+        'announcements.view_announcement',
+        'students.view_own_profile',
+    ],
+    Applicant: [
+        'admissions.submit_application', 'admissions.view_own_application',
+    ],
+};
+
 const RolePermissionsPage = () => {
     const { token } = useAuth();
     const [roles, setRoles] = useState([]);
@@ -27,6 +52,7 @@ const RolePermissionsPage = () => {
     const [saving, setSaving] = useState(false);
     const [message, setMessage] = useState('');
     const [error, setError] = useState('');
+    const [showAdvanced, setShowAdvanced] = useState(false);
 
     useEffect(() => {
         if (!token) return;
@@ -58,14 +84,24 @@ const RolePermissionsPage = () => {
     }, [token, selectedRoleId]);
 
     const grouped = useMemo(() => {
+        const roleName = roleDetail?.role_name;
+        const workflowSet = roleName && !showAdvanced
+            ? new Set(WORKFLOW_PERMISSIONS[roleName] || [])
+            : null;
+
         const map = {};
         for (const p of allPermissions) {
+            if (workflowSet && !workflowSet.has(p.permission_name)) continue;
             const mod = p.module_name || 'other';
             if (!map[mod]) map[mod] = [];
             map[mod].push(p);
         }
         return Object.entries(map).sort(([a], [b]) => a.localeCompare(b));
-    }, [allPermissions]);
+    }, [allPermissions, roleDetail?.role_name, showAdvanced]);
+
+    const workflowCount = roleDetail?.role_name
+        ? (WORKFLOW_PERMISSIONS[roleDetail.role_name] || []).length
+        : 0;
 
     const isEditable = roleDetail?.editable !== false && EDITABLE_ROLES.has(roleDetail?.role_name);
 
@@ -127,6 +163,17 @@ const RolePermissionsPage = () => {
                         ))}
                     </select>
                 </div>
+
+                {roleDetail?.role_name && EDITABLE_ROLES.has(roleDetail.role_name) && (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, cursor: 'pointer' }}>
+                        <input
+                            type="checkbox"
+                            checked={showAdvanced}
+                            onChange={(e) => setShowAdvanced(e.target.checked)}
+                        />
+                        <span>Show all permissions ({allPermissions.length} total — workflow view shows {workflowCount})</span>
+                    </label>
+                )}
 
                 {error && <p style={{ color: '#ef4444', marginTop: 12 }}>{error}</p>}
                 {message && <p style={{ color: '#16a34a', marginTop: 12 }}>{message}</p>}

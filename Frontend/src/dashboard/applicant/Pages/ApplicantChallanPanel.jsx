@@ -2,25 +2,19 @@ import React, { useState, useRef, useEffect } from 'react';
 
 import { useAuth } from '../../../context/AuthContext';
 
-import { downloadAdmissionChallan, uploadDocument } from '../../../services/admissionService';
+import { downloadAdmissionChallan } from '../../../services/admissionService';
 
-import { FileIcon, UploadIcon } from '../../Icons';
+import { FileIcon } from '../../Icons';
 
 
 
-const ApplicantChallanPanel = ({ application, onChallanUploaded }) => {
+const ApplicantChallanPanel = ({ application }) => {
 
     const { token } = useAuth();
-
-    const fileRef = useRef(null);
 
     const [challanInfo, setChallanInfo] = useState(null);
 
     const [loading, setLoading] = useState(false);
-
-    const [uploading, setUploading] = useState(false);
-
-    const [selectedFile, setSelectedFile] = useState(null);
 
 
 
@@ -82,47 +76,11 @@ const ApplicantChallanPanel = ({ application, onChallanUploaded }) => {
 
 
 
-    const handleUpload = async () => {
-
-        if (!selectedFile) {
-
-            alert('Please select the paid challan photo first.');
-
-            return;
-
-        }
-
-        setUploading(true);
-
-        try {
-
-            const res = await uploadDocument({ document_type: 'paid_challan', file: selectedFile }, token);
-
-            alert(res?.message || 'Paid challan uploaded successfully.');
-
-            setSelectedFile(null);
-
-            if (fileRef.current) fileRef.current.value = '';
-
-            if (onChallanUploaded) onChallanUploaded();
-
-        } catch (error) {
-
-            const err = error.response?.data?.error || error.response?.data?.detail || 'Failed to upload paid challan';
-
-            alert(typeof err === 'string' ? err : JSON.stringify(err));
-
-        } finally {
-
-            setUploading(false);
-
-        }
-
-    };
-
-
-
     const amountDisplay = challanInfo?.amount_display || (application?.challan_amount ? `Rs. ${application.challan_amount}` : null);
+
+    const feeStatus = application?.challan_paid
+        ? 'Payment confirmed by Finance — your application will move to admin review.'
+        : 'Submit fee at the university finance office. Finance will mark your payment as received.';
 
 
 
@@ -142,9 +100,9 @@ const ApplicantChallanPanel = ({ application, onChallanUploaded }) => {
 
                 Your application <strong>{application?.application_number}</strong> has been submitted.
 
-                Download your program fee challan (PDF), pay at the bank, then upload a clear photo of the <strong>paid</strong> challan.
+                Download your admission fee challan (PDF), pay at the <strong>university finance office</strong>,
 
-                OCR will verify challan number, amount, and readability.
+                and wait for Finance to confirm payment. You do not need to upload a paid challan photo.
 
             </p>
 
@@ -174,45 +132,17 @@ const ApplicantChallanPanel = ({ application, onChallanUploaded }) => {
 
             )}
 
-            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginBottom: '20px' }}>
+            <div className="info-banner" style={{ marginBottom: '16px', background: application?.challan_paid ? 'var(--gradient-success)' : undefined }}>
+
+                <strong>Status:</strong> {feeStatus}
+
+            </div>
+
+            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
 
                 <button className="btn-update" onClick={handleDownload} disabled={loading}>
 
                     <FileIcon /> {loading ? 'Preparing PDF...' : 'Download Challan PDF'}
-
-                </button>
-
-            </div>
-
-            <div className="field-group">
-
-                <label className="field-label">Upload Photo of Paid Challan <span className="required">*</span></label>
-
-                <div className="file-drop-zone" onClick={() => fileRef.current?.click()} style={{ cursor: 'pointer' }}>
-
-                    <input type="file" ref={fileRef} style={{ display: 'none' }} accept=".pdf,.jpg,.jpeg,.png"
-
-                        onChange={(e) => setSelectedFile(e.target.files?.[0] || null)} />
-
-                    <div className="file-drop-content">
-
-                        <UploadIcon />
-
-                        <p>{selectedFile ? selectedFile.name : 'Click to upload paid challan photo'}</p>
-
-                        <span className="file-hint">PDF, JPG, PNG (max 1 MB) — must show challan no., amount & bank stamp</span>
-
-                    </div>
-
-                </div>
-
-            </div>
-
-            <div className="form-actions" style={{ marginTop: '12px' }}>
-
-                <button className="btn-save" onClick={handleUpload} disabled={!selectedFile || uploading}>
-
-                    {uploading ? 'Verifying & Uploading...' : 'Upload Paid Challan'}
 
                 </button>
 
@@ -227,4 +157,3 @@ const ApplicantChallanPanel = ({ application, onChallanUploaded }) => {
 
 
 export default ApplicantChallanPanel;
-

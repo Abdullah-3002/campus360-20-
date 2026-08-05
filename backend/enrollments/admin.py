@@ -1,9 +1,6 @@
-from django.urls import path
-from . import views
+from django.contrib import admin
+from .models import Enrollment, CourseRegistration, RepeatCourseRequest
 
-urlpatterns = [
-    path('me/', views.my_enrollments, name='my-enrollments'),
-    path('register/', views.register_courses, name='register-courses'),
-    path('drop/<int:registration_id>/', views.drop_course, name='drop-course'),
-    path('', views.list_enrollments, name='list-enrollments'),
-]
+admin.site.register(Enrollment)
+admin.site.register(CourseRegistration)
+admin.site.register(RepeatCourseRequest)

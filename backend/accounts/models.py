@@ -36,6 +36,7 @@ class User(AbstractBaseUser,PermissionsMixin):
         ('teacher', 'Teacher'),
         ('admin', 'Admin'),
         ('applicant', 'Applicant'),
+        ('finance_officer', 'Finance Officer'),
     ]
      
     user_id = models.AutoField(primary_key=True)

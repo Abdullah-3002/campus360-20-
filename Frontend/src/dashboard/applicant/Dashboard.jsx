@@ -5,7 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { pageIdFromPath } from '../../routes/paths';
 import { useDashboardNavigate } from '../../routes/useDashboardNavigate';
 import { getApplicantProfile, getMyDocuments, getAcademicRecords, getMyApplications, isApplicationLocked, hasRejectedApplication, getApplicationChallanPending } from '../../services/admissionService';
-import { mergeProfileDraft, saveFormDraft } from '../../utils/formDraft';
+import { saveFormDraft, clearFormDraft } from '../../utils/formDraft';
 import { hasMatricAndInter } from '../../utils/validation';
 import ThemeToggle from '../../components/ThemeToggle';
 import '../../Dashboard.css';
@@ -197,30 +197,15 @@ const Dashboard = () => {
     const goToPage = useDashboardNavigate(APPLICANT_BASE);
     const currentPage = pageIdFromPath(location.pathname, APPLICANT_BASE);
     const [activeTab, setActiveTab] = useState('personal');
-    const [profileData, setProfileData] = useState(() => {
-        const saved = localStorage.getItem('profileData');
-        return saved ? JSON.parse(saved) : {
-            firstName: '', lastName: '', fatherName: '', username: '', dob: '', religion: '', 
-            cellPhone: '', disability: false, gender: '', cnic: '', maritalStatus: '', 
+    const [profileData, setProfileData] = useState({
+            firstName: '', lastName: '', fatherName: '', username: '', dob: '', religion: '',
+            cellPhone: '', disability: false, gender: '', cnic: '', maritalStatus: '',
             nationality: '', profileImage: null,
-            residence: {
-                perm_country: '',
-                perm_state: '',
-                perm_city: '',
-                perm_address: '',
-            },
-            emergency: {
-                name: '',
-                relation: '',
-                phone: '',
-            },
-            guardian: {
-                name: '',
-                cnic: '',
-                relation: '',
-            }
-        };
+            residence: { perm_country: '', perm_state: '', perm_city: '', perm_address: '' },
+            emergency: { name: '', relation: '', phone: '' },
+            guardian: { name: '', cnic: '', relation: '' },
     });
+    const [profileLoaded, setProfileLoaded] = useState(false);
     
     const [documents, setDocuments] = useState([]);
     const [academicRecords, setAcademicRecords] = useState([]);
@@ -279,28 +264,31 @@ const Dashboard = () => {
 
     useEffect(() => {
         isMounted.current = true;
-        
+        initialLoadDone.current = false;
+        setProfileLoaded(false);
+
         const loadData = async () => {
-            if (!token) {
+            if (!token || !authUser?.user_id) {
                 if (isMounted.current) setLoading(false);
                 return;
             }
-            
-            // Prevent multiple loads
+
             if (initialLoadDone.current) {
                 if (isMounted.current) setLoading(false);
                 return;
             }
             initialLoadDone.current = true;
-            
+
             try {
-                const profile = await getApplicantProfile(token, studentInfo.username);
-                const mergedProfile = mergeProfileDraft(authUser?.user_id, profile);
-                if (isMounted.current) setProfileData(prev => ({ ...prev, ...mergedProfile }));
-                
+                const profile = await getApplicantProfile(token, authUser.username);
+                if (isMounted.current) {
+                    setProfileData(profile);
+                    setProfileLoaded(true);
+                }
+
                 const docs = await getMyDocuments(token);
                 if (isMounted.current) setDocuments(Array.isArray(docs) ? docs : []);
-                
+
                 const records = await getAcademicRecords(token);
                 if (isMounted.current) setAcademicRecords(Array.isArray(records) ? records : []);
 
@@ -312,29 +300,23 @@ const Dashboard = () => {
                     setIsRejected(hasRejectedApplication(appsArray));
                 }
             } catch (error) {
-                console.error('Failed to load data:', error);
-                if (isMounted.current) {
-                    setDocuments([]);
-                    setAcademicRecords([]);
-                }
+                console.error('Failed to load applicant data:', error);
             } finally {
                 if (isMounted.current) setLoading(false);
             }
         };
-        
+
         loadData();
-        
+
         return () => {
             isMounted.current = false;
         };
-    }, [token, studentInfo.username]);
+    }, [token, authUser?.user_id, authUser?.username]);
 
     useEffect(() => {
-        if (authUser?.user_id) {
-            localStorage.setItem('profileData', JSON.stringify(profileData));
-            saveFormDraft(authUser.user_id, 'profile', profileData);
-        }
-    }, [profileData, authUser?.user_id]);
+        if (!profileLoaded || !authUser?.user_id) return;
+        saveFormDraft(authUser.user_id, 'profile', profileData);
+    }, [profileData, authUser?.user_id, profileLoaded]);
 
     const handleProfileChange = (key, value) => {
         setProfileData(prev => ({ ...prev, [key]: value }));
@@ -718,7 +700,8 @@ const Dashboard = () => {
                             path="application-list"
                             element={
                                 <AdmissionListingPage
-                                    onCreateNew={() => goToPage('application-form')}
+                                    onCreateNew={navigateToNewApplication}
+                                    onAiRecommendation={() => alert('AI Degree Recommendation will be available soon.')}
                                     readOnly={isLocked}
                                 />
                             }

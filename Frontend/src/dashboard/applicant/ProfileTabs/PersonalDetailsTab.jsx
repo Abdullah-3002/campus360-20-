@@ -2,6 +2,7 @@
 import React, { useRef, useState } from 'react';
 import { useAuth } from '../../../context/AuthContext';
 import { saveApplicantProfile, prepareProfileForBackend } from '../../../services/admissionService';
+import { clearFormDraft } from '../../../utils/formDraft';
 import { UserIcon, CameraIcon, PhoneIcon, CalendarIcon } from '../../Icons';
 import { 
     getNameError, 
@@ -15,7 +16,7 @@ import {
 } from '../../../utils/validation';
 
 const PersonalDetailsTab = ({ profileData, updateProfile, readOnly = false }) => {
-    const { token } = useAuth();
+    const { token, user } = useAuth();
     const fileInputRef = useRef(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errors, setErrors] = useState({});
@@ -134,6 +135,7 @@ const PersonalDetailsTab = ({ profileData, updateProfile, readOnly = false }) =>
         try {
             const payload = prepareProfileForBackend(profileData);
             await saveApplicantProfile(payload, token);
+            if (user?.user_id) clearFormDraft(user.user_id, 'profile');
             alert('Personal details saved to database successfully!');
         } catch (error) {
             console.error('Failed to save:', error);

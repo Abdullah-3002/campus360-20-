@@ -105,13 +105,12 @@ def create_announcement(request):
                 status=status.HTTP_403_FORBIDDEN,
             )
         from faculty.models import Faculty
-        from sections.models import Section
-        from academics.models import ProgramCourse
+        from academics.models import CourseOffering, ProgramCourse
         try:
             faculty = Faculty.objects.get(user=request.user)
         except Faculty.DoesNotExist:
             return Response({'error': 'Faculty profile required.'}, status=status.HTTP_403_FORBIDDEN)
-        taught_course_ids = Section.objects.filter(faculty=faculty, is_active=True).values_list('course_id', flat=True)
+        taught_course_ids = CourseOffering.objects.filter(faculty=faculty, is_active=True).values_list('course_id', flat=True)
         allowed_program_ids = set(
             ProgramCourse.objects.filter(course_id__in=taught_course_ids).values_list('program_id', flat=True).distinct()
         )

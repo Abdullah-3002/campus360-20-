@@ -404,6 +404,7 @@ def change_user_type(request):
         'teacher': 'Teacher',
         'admin': 'Admin',
         'applicant': 'Applicant',
+        'finance_officer': 'Finance Officer',
     }
     role_name = role_name_map.get(new_type)
     if role_name:
@@ -438,8 +439,8 @@ def create_user_credentials(request):
     if not username or not email or not password or not user_type:
         return Response({'error': 'username, email, password, and user_type/role are required.'}, status=status.HTTP_400_BAD_REQUEST)
 
-    if user_type not in ['admin', 'teacher']:
-        return Response({'error': 'user_type must be admin or teacher.'}, status=status.HTTP_400_BAD_REQUEST)
+    if user_type not in ['admin', 'teacher', 'finance_officer']:
+        return Response({'error': 'user_type must be admin, teacher, or finance_officer.'}, status=status.HTTP_400_BAD_REQUEST)
 
     if User.objects.filter(username=username).exists():
         return Response({'error': 'Username already exists.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -453,12 +454,30 @@ def create_user_credentials(request):
             return Response({'error': 'department_id is required for teachers.'}, status=status.HTTP_400_BAD_REQUEST)
         if not prog_id:
             return Response({'error': 'program_id is required for teachers.'}, status=status.HTTP_400_BAD_REQUEST)
+        course_id = request.data.get('course_id')
+        if not course_id:
+            return Response({'error': 'course_id is required for teachers.'}, status=status.HTTP_400_BAD_REQUEST)
         department = Department.objects.filter(department_id=dept_id).first()
         if not department:
             return Response({'error': 'Invalid department_id.'}, status=status.HTTP_400_BAD_REQUEST)
         program = DegreeProgram.objects.filter(program_id=prog_id, department=department).first()
         if not program:
             return Response({'error': 'Invalid program_id for selected department.'}, status=status.HTTP_400_BAD_REQUEST)
+        from academics.models import Course, ProgramCourse
+        from faculty.models import FacultyCourseAssignment
+        course = Course.objects.filter(course_id=course_id).first()
+        if not course:
+            return Response({'error': 'Invalid course_id.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not ProgramCourse.objects.filter(program=program, course=course).exists():
+            return Response(
+                {'error': f'{course.course_code} is not in {program.program_code} curriculum.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if FacultyCourseAssignment.objects.filter(program=program, course=course, is_active=True).exists():
+            return Response(
+                {'error': f'{course.course_code} already has a teacher for {program.program_code}.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
     with transaction.atomic():
         user = User.objects.create_user(
@@ -468,7 +487,7 @@ def create_user_credentials(request):
             user_type=user_type
         )
 
-        role_map = {'admin': 'Admin', 'teacher': 'Teacher'}
+        role_map = {'admin': 'Admin', 'teacher': 'Teacher', 'finance_officer': 'Finance Officer'}
         role_obj, _ = Role.objects.get_or_create(role_name=role_map[user_type])
         UserRole.objects.create(user=user, role=role_obj, assigned_by=request.user)
 
@@ -531,6 +550,15 @@ def create_user_credentials(request):
                 emergency_contact_relation=em_rel,
                 current_address=curr_addr,
                 permanent_address=perm_addr,
+            )
+            from faculty.models import FacultyCourseAssignment
+            from academics.models import Course
+            course = Course.objects.get(course_id=request.data.get('course_id'))
+            FacultyCourseAssignment.objects.create(
+                faculty=fac_obj,
+                program=program,
+                course=course,
+                assigned_by=request.user,
             )
 
     log_audit(request, 'create_credentials', 'user', user.user_id, new_value={'user_type': user_type})

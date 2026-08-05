@@ -348,7 +348,7 @@ export const patterns = {
     username: /^[a-zA-Z0-9_.]{3,20}$/,
     email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
     password: /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/,
-    rollNumber: /^[A-Za-z0-9-]{5,20}$/,
+    rollNumber: /^[A-Za-z0-9-]{3,20}$/,
     marks: /^\d{1,4}$/,
     percentage: /^(100|[1-9]?\d(\.\d{1,2})?)$/
 };

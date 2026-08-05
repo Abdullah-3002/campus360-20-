@@ -1,0 +1,112 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { useAuth } from '../../../context/AuthContext';
+import { PageHeader, useToast, LoadingSpinner, getStatusBadgeClass } from '../../shared/helpers';
+import { listRepeatRequests, reviewRepeatRequest } from '../../../services/enrollmentsService';
+
+const RepeatRequestsPage = () => {
+    const { token } = useAuth();
+    const { showToast, Toast } = useToast();
+    const [items, setItems] = useState([]);
+    const [loading, setLoading] = useState(true);
+    const [filter, setFilter] = useState('pending');
+    const [remarks, setRemarks] = useState({});
+    const [submitting, setSubmitting] = useState(null);
+
+    const load = useCallback(async () => {
+        if (!token) return;
+        setLoading(true);
+        try {
+            const qs = filter ? `?status=${filter}` : '';
+            const data = await listRepeatRequests(token, qs);
+            setItems(Array.isArray(data) ? data : []);
+        } catch (e) {
+            console.error(e);
+        } finally {
+            setLoading(false);
+        }
+    }, [token, filter]);
+
+    useEffect(() => { load(); }, [load]);
+
+    const handleReview = async (requestId, action) => {
+        setSubmitting(requestId);
+        try {
+            const res = await reviewRepeatRequest(requestId, action, token, remarks[requestId] || '');
+            showToast(res.message || `Request ${action}d`);
+            load();
+        } catch (err) {
+            alert(err.response?.data?.error || 'Review failed');
+        } finally {
+            setSubmitting(null);
+        }
+    };
+
+    if (loading) return <LoadingSpinner message="Loading repeat requests..." />;
+
+    return (
+        <div className="page-container fade-in">
+            {Toast}
+            <PageHeader breadcrumb="DASHBOARD > ENROLLMENTS" title="Repeat Course Requests" />
+            <p style={{ color: 'var(--text-secondary)', marginBottom: 16 }}>
+                Students request failed courses after paying semester fees. Approved repeats appear in their enrollments.
+            </p>
+            <div style={{ marginBottom: 16 }}>
+                <select className="field-input field-select" value={filter} onChange={e => setFilter(e.target.value)}>
+                    <option value="pending">Pending</option>
+                    <option value="approved">Approved</option>
+                    <option value="rejected">Rejected</option>
+                    <option value="">All</option>
+                </select>
+            </div>
+            <div className="table-card">
+                <table className="data-table">
+                    <thead>
+                        <tr>
+                            <th>Student</th>
+                            <th>Course</th>
+                            <th>CH</th>
+                            <th>Semester</th>
+                            <th>Status</th>
+                            <th>Requested</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {items.length === 0 ? (
+                            <tr><td colSpan={7} style={{ textAlign: 'center', padding: 24 }}>No requests found.</td></tr>
+                        ) : items.map(row => (
+                            <tr key={row.request_id}>
+                                <td>{row.registration_number}<br /><small>{row.student_name}</small></td>
+                                <td>{row.course_code}<br /><small>{row.course_name}</small></td>
+                                <td>{row.credit_hours}</td>
+                                <td>{row.semester_name}</td>
+                                <td><span className={getStatusBadgeClass(row.status)}>{row.status?.toUpperCase()}</span></td>
+                                <td>{row.requested_at ? new Date(row.requested_at).toLocaleDateString() : '—'}</td>
+                                <td>
+                                    {row.status === 'pending' ? (
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 200 }}>
+                                            <input
+                                                className="field-input"
+                                                placeholder="Optional remarks"
+                                                value={remarks[row.request_id] || ''}
+                                                onChange={e => setRemarks(p => ({ ...p, [row.request_id]: e.target.value }))}
+                                            />
+                                            <div style={{ display: 'flex', gap: 8 }}>
+                                                <button type="button" className="btn-save small" disabled={submitting === row.request_id}
+                                                    onClick={() => handleReview(row.request_id, 'approve')}>Approve</button>
+                                                <button type="button" className="btn-secondary small" disabled={submitting === row.request_id}
+                                                    onClick={() => handleReview(row.request_id, 'reject')}>Reject</button>
+                                            </div>
+                                        </div>
+                                    ) : row.admin_remarks || '—'}
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
+};
+
+export default RepeatRequestsPage;

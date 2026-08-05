@@ -2,11 +2,12 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../../context/AuthContext';
 import { saveApplicantProfile, prepareProfileForBackend } from '../../../services/admissionService';
+import { clearFormDraft } from '../../../utils/formDraft';
 import { UserIcon, ShieldIcon } from '../../Icons';
 import { getNameError, getCNICError } from '../../../utils/validation';
 
 const GuardianDetailsTab = ({ profileData, updateProfile, readOnly = false }) => {
-    const { token } = useAuth();
+    const { token, user } = useAuth();
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errors, setErrors] = useState({});
     const [touched, setTouched] = useState({});
@@ -87,6 +88,7 @@ const GuardianDetailsTab = ({ profileData, updateProfile, readOnly = false }) =>
         try {
             const payload = prepareProfileForBackend(profileData);
             await saveApplicantProfile(payload, token);
+            if (user?.user_id) clearFormDraft(user.user_id, 'profile');
             alert('Guardian details saved to database successfully!');
         } catch (error) {
             console.error('Failed to save guardian details:', error);

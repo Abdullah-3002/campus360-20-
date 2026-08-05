@@ -4,7 +4,7 @@ const BASE = '/attendance';
 
 export const listAttendance = (token, params = '') => apiGet(`${BASE}/${params ? '?' + params : ''}`, token);
 export const markAttendance = (data, token) => apiPost(`${BASE}/mark/`, data, token);
-export const nextLectureNumber = (sectionId, token) => apiGet(`${BASE}/next-lecture/?section_id=${sectionId}`, token);
+export const nextLectureNumber = (offeringId, token) => apiGet(`${BASE}/next-lecture/?offering_id=${offeringId}`, token);
 export const myAttendanceSummary = (token, courseId = '') => apiGet(`${BASE}/summary/me/${courseId ? '?course_id=' + courseId : ''}`, token);
 export const listAttendanceSummaries = (token) => apiGet(`${BASE}/summary/`, token);
 export const submitLeave = (data, token) => apiPost(`${BASE}/leaves/submit/`, data, token);

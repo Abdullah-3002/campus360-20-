@@ -27,6 +27,9 @@ def sync_registration_from_final_grade(final_grade: FinalGrade) -> None:
 
 def compute_student_sgpa(student, semester) -> dict:
     """Compute SGPA from FinalGrade rows for a student in a semester."""
+    from academics.policy_utils import get_academic_policy, semester_status_from_sgpa
+
+    policy = get_academic_policy()
     grades = FinalGrade.objects.filter(
         student=student, semester=semester,
     ).select_related('registration__course', 'grade')
@@ -47,9 +50,7 @@ def compute_student_sgpa(student, semester) -> dict:
             fail_count += 1
 
     sgpa = (weighted_points / attempted_ch) if attempted_ch else Decimal('0')
-    status = 'pass'
-    if fail_count > 0:
-        status = 'probation' if sgpa >= Decimal('2.0') else 'fail'
+    status = semester_status_from_sgpa(sgpa, fail_count, policy)
 
     return {
         'sgpa': round(sgpa, 2),

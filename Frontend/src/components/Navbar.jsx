@@ -1,13 +1,18 @@
 // src/components/Navbar.jsx
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import { dashboardPathForRole } from '../routes/paths';
 import ThemeToggle from './ThemeToggle';
 
 const Navbar = () => {
     const navigate = useNavigate();
     const location = useLocation();
+    const { user } = useAuth();
     const isHistory = location.pathname === '/history';
     const [isScrolled, setIsScrolled] = useState(false);
+
+    const dashboardPath = user?.user_type ? dashboardPathForRole(user.user_type) : null;
 
     useEffect(() => {
         const handleScroll = () => {
@@ -51,7 +56,13 @@ const Navbar = () => {
                 </ul>
                 <div className="auth-buttons">
                     <ThemeToggle showLabel />
-                    <button className="btn btn-apply" onClick={() => navigate('/login')}>Apply Now</button>
+                    {dashboardPath ? (
+                        <button className="btn btn-apply" onClick={() => navigate(dashboardPath)}>
+                            Go to Dashboard
+                        </button>
+                    ) : (
+                        <button className="btn btn-apply" onClick={() => navigate('/login')}>Apply Now</button>
+                    )}
                 </div>
             </div>
         </nav>

@@ -162,15 +162,20 @@ const PersonalDocumentsPage = ({ onDocumentChange, readOnly = false }) => {
         }
     };
 
-    const getStatusBadgeClass = (isVerified) => {
-        if (isVerified === true) return 'status-badge verified';
-        if (isVerified === false) return 'status-badge rejected';
+    const isDocRejected = (doc) => {
+        const remarks = (doc.verification_remarks || '').toLowerCase();
+        return remarks.includes('reject') || remarks.includes('rejected');
+    };
+
+    const getStatusBadgeClass = (doc) => {
+        if (doc.is_verified === true) return 'status-badge verified';
+        if (isDocRejected(doc)) return 'status-badge rejected';
         return 'status-badge pending';
     };
 
-    const getStatusText = (isVerified) => {
-        if (isVerified === true) return 'VERIFIED';
-        if (isVerified === false) return 'REJECTED';
+    const getStatusText = (doc) => {
+        if (doc.is_verified === true) return 'VERIFIED';
+        if (isDocRejected(doc)) return 'REJECTED';
         return 'PENDING';
     };
 
@@ -322,7 +327,7 @@ const PersonalDocumentsPage = ({ onDocumentChange, readOnly = false }) => {
                                     <tr key={getDocumentId(doc)}>
                                         <td>{getDocumentTypeDisplay(doc.document_type)} {REQUIRED_DOCUMENTS.includes(doc.document_type) && <span className="required-badge">Required</span>}</td>
                                         <td>{doc.file_name}</td>
-                                        <td><span className={getStatusBadgeClass(doc.is_verified)}>{getStatusText(doc.is_verified)}</span></td>
+                                        <td><span className={getStatusBadgeClass(doc)}>{getStatusText(doc)}</span></td>
                                         <td>{doc.uploaded_at ? new Date(doc.uploaded_at).toLocaleDateString() : '—'}</td>
                                         {!readOnly && (
                                         <td><button className="action-btn danger" onClick={() => handleRemove(getDocumentId(doc))}><TrashIcon /></button></td>

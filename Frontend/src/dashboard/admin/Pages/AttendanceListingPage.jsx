@@ -27,7 +27,7 @@ const AttendanceListingPage = () => {
     }, [token]);
 
     const currentData = activeTab === 'records' ? records : summaries;
-    const { search, setSearch, page, setPage, paginated, filtered, totalPages, pageSize } = useTableFilter(currentData, ['student_reg', 'section_name']);
+    const { search, setSearch, page, setPage, paginated, filtered, totalPages, pageSize } = useTableFilter(currentData, ['student_reg', 'faculty_name', 'course_code']);
     const exportReport = () => {
         fetch(`${BASE_URL}/attendance/summary/export/`, getAuthHeader(token))
             .then(r => r.blob())
@@ -69,7 +69,7 @@ const AttendanceListingPage = () => {
                                     <tr key={item.attendance_id || i}>
                                         <td>{(page - 1) * pageSize + i + 1}</td>
                                         <td>{item.student_reg || '—'}</td>
-                                        <td>{item.section_name || '—'}</td>
+                                        <td>{item.faculty_name || '—'}</td>
                                         <td>{formatDate(item.date)}</td>
                                         <td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || 'PRESENT'}</span></td>
                                     </tr>
@@ -86,7 +86,7 @@ const AttendanceListingPage = () => {
                                     <tr key={i}>
                                         <td>{(page - 1) * pageSize + i + 1}</td>
                                         <td>{item.student_reg || '—'}</td>
-                                        <td>{item.section_name || '—'}</td>
+                                        <td>{item.faculty_name || '—'}</td>
                                         <td>{item.attended_lectures ?? '—'}</td>
                                         <td>{(item.total_lectures || 0) - (item.attended_lectures || 0)}</td>
                                         <td>{item.attendance_percentage != null ? `${Number(item.attendance_percentage).toFixed(1)}%` : '—'}</td>

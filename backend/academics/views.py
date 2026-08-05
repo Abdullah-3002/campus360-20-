@@ -5,18 +5,21 @@ from rest_framework.response import Response
 from django.db.models import ProtectedError
 from accounts.permissions import IsAdmin, require_any_permission
 from accounts.audit import log_audit
-from .models import Department, DegreeProgram, Semester, Course, ProgramCourse, CoursePrerequisite
+from .models import Department, DegreeProgram, Semester, Course, ProgramCourse, CoursePrerequisite, AcademicPolicy
 from .serializers import (
     DepartmentSerializer, DegreeProgramSerializer,
     SemesterSerializer, CourseSerializer, ProgramCourseSerializer,
-    ProgramCourseCreateSerializer,
+    ProgramCourseCreateSerializer, AcademicPolicySerializer,
 )
 
 
 # ── DEPARTMENTS ────────────────────────────────────────────────
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated, require_any_permission('academics.view_department', 'academics.view_program', 'admissions.view_application')])
+@permission_classes([IsAuthenticated, require_any_permission(
+    'system.admin_access', 'academics.view_department', 'academics.view_program',
+    'admissions.view_application', 'faculty.view_faculty', 'students.view_student',
+)])
 def list_departments(request):
     departments = Department.objects.all().order_by('department_name')
     if request.query_params.get('active_only') == '1':
@@ -83,9 +86,13 @@ def department_detail(request, department_id):
 # ── DEGREE PROGRAMS ────────────────────────────────────────────
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated, require_any_permission('academics.view_program', 'admissions.submit_application', 'enrollments.view_enrollment')])
+@permission_classes([IsAuthenticated, require_any_permission(
+    'system.admin_access', 'academics.view_program', 'admissions.submit_application', 'enrollments.view_enrollment',
+)])
 def list_programs(request):
-    programs = DegreeProgram.objects.select_related('department').filter(is_active=True)
+    programs = DegreeProgram.objects.select_related('department').all()
+    if request.user.user_type != 'admin' and request.query_params.get('all') != '1':
+        programs = programs.filter(is_active=True)
     dept = request.query_params.get('department')
     if dept:
         programs = programs.filter(department__department_id=dept)
@@ -131,7 +138,10 @@ def program_detail(request, program_id):
 # ── SEMESTERS ─────────────────────────────────────────────────
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated, require_any_permission('academics.view_program', 'sections.view_section', 'enrollments.view_enrollment', 'attendance.view_attendance')])
+@permission_classes([IsAuthenticated, require_any_permission(
+    'system.admin_access', 'academics.view_program', 'academics.view_offering',
+    'enrollments.view_enrollment', 'attendance.view_attendance',
+)])
 def list_semesters(request):
     semesters = Semester.objects.all().order_by('-academic_year', '-semester_type')
     return Response(SemesterSerializer(semesters, many=True).data)
@@ -166,7 +176,10 @@ def semester_detail(request, semester_id):
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated, require_any_permission('academics.view_program', 'sections.view_section', 'enrollments.view_enrollment', 'attendance.view_attendance')])
+@permission_classes([IsAuthenticated, require_any_permission(
+    'system.admin_access', 'academics.view_program', 'academics.view_offering',
+    'enrollments.view_enrollment', 'attendance.view_attendance',
+)])
 def get_current_semester(request):
     try:
         semester = Semester.objects.get(is_current=True)
@@ -178,7 +191,10 @@ def get_current_semester(request):
 # ── COURSES ───────────────────────────────────────────────────
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated, require_any_permission('academics.view_course', 'enrollments.view_enrollment', 'sections.view_section', 'examinations.view_examination')])
+@permission_classes([IsAuthenticated, require_any_permission(
+    'system.admin_access', 'academics.view_course', 'enrollments.view_enrollment',
+    'academics.view_offering', 'examinations.view_examination',
+)])
 def list_courses(request):
     courses = Course.objects.select_related('department').filter(is_active=True)
     dept = request.query_params.get('department')
@@ -229,7 +245,9 @@ def course_detail(request, course_id):
 # ── PROGRAM COURSES ───────────────────────────────────────────
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated, require_any_permission('academics.view_course', 'academics.view_program', 'enrollments.view_enrollment')])
+@permission_classes([IsAuthenticated, require_any_permission(
+    'system.admin_access', 'academics.view_course', 'academics.view_program', 'enrollments.view_enrollment',
+)])
 def list_program_courses(request, program_id):
     courses = ProgramCourse.objects.select_related(
         'course', 'course__department', 'program'
@@ -320,3 +338,20 @@ def remove_program_course(request, program_course_id):
         return Response({'error': 'Program course mapping not found.'}, status=status.HTTP_404_NOT_FOUND)
     pc.delete()
     return Response({'message': 'Program course removed.'})
+
+
+@api_view(['GET', 'PUT'])
+@permission_classes([IsAdmin])
+def academic_policy(request):
+    from .policy_utils import get_academic_policy
+    policy = get_academic_policy()
+
+    if request.method == 'GET':
+        return Response(AcademicPolicySerializer(policy).data)
+
+    serializer = AcademicPolicySerializer(policy, data=request.data, partial=True)
+    if serializer.is_valid():
+        serializer.save()
+        log_audit(request, 'update_academic_policy', 'academic_policy', policy.policy_id, new_value=serializer.data)
+        return Response(serializer.data)
+    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)

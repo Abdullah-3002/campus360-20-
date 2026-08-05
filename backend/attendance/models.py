@@ -7,7 +7,7 @@ from django.conf import settings
 
 class Attendance(models.Model):
     attendance_id   = models.AutoField(primary_key=True)
-    section         = models.ForeignKey('sections.Section', on_delete=models.CASCADE, related_name='attendances')
+    offering        = models.ForeignKey('academics.CourseOffering', on_delete=models.CASCADE, related_name='attendances')
     attendance_date = models.DateField()
     lecture_number  = models.IntegerField(null=True, blank=True)
     topic_covered   = models.TextField(blank=True)
@@ -18,10 +18,10 @@ class Attendance(models.Model):
 
     class Meta:
         db_table = 'attendance'
-        unique_together = ['section', 'attendance_date', 'lecture_number']
+        unique_together = ['offering', 'attendance_date', 'lecture_number']
 
     def __str__(self):
-        return f"{self.section} — {self.attendance_date}"
+        return f"{self.offering} — {self.attendance_date}"
 
 
 class AttendanceRecord(models.Model):
@@ -48,7 +48,7 @@ class StudentAttendanceSummary(models.Model):
     summary_id          = models.AutoField(primary_key=True)
     student             = models.ForeignKey('students.Student', on_delete=models.CASCADE, related_name='attendance_summaries')
     course              = models.ForeignKey('academics.Course', on_delete=models.RESTRICT, related_name='attendance_summaries')
-    section             = models.ForeignKey('sections.Section', on_delete=models.RESTRICT, related_name='attendance_summaries')
+    offering            = models.ForeignKey('academics.CourseOffering', on_delete=models.RESTRICT, related_name='attendance_summaries')
     semester            = models.ForeignKey('academics.Semester', on_delete=models.RESTRICT, related_name='attendance_summaries')
     total_lectures      = models.IntegerField(default=0)
     attended_lectures   = models.IntegerField(default=0)
@@ -60,7 +60,7 @@ class StudentAttendanceSummary(models.Model):
 
     class Meta:
         db_table = 'student_attendance_summary'
-        unique_together = ['student', 'section']
+        unique_together = ['student', 'offering']
 
 
 class LeaveApplication(models.Model):
@@ -72,7 +72,7 @@ class LeaveApplication(models.Model):
 
     leave_id = models.AutoField(primary_key=True)
     student = models.ForeignKey('students.Student', on_delete=models.CASCADE, related_name='leave_applications')
-    section = models.ForeignKey('sections.Section', on_delete=models.CASCADE, related_name='leave_applications')
+    offering = models.ForeignKey('academics.CourseOffering', on_delete=models.CASCADE, related_name='leave_applications')
     reason = models.TextField()
     start_date = models.DateField()
     end_date = models.DateField()

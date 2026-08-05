@@ -42,15 +42,23 @@ const AcademicsPage = () => {
     const loadBase = async () => {
         if (!token) return;
         setLoading(true);
-        try {
-            const [d, p] = await Promise.all([listDepartments(token), listPrograms(token)]);
-            setDepartments(normalizeList(d));
-            setPrograms(normalizeList(p));
-        } catch (e) {
-            console.error(e);
-        } finally {
-            setLoading(false);
+        const [deptResult, progResult] = await Promise.allSettled([
+            listDepartments(token),
+            listPrograms(token),
+        ]);
+        if (deptResult.status === 'fulfilled') {
+            setDepartments(normalizeList(deptResult.value));
+        } else {
+            console.error(deptResult.reason);
+            showToast(apiError(deptResult.reason), 'error');
         }
+        if (progResult.status === 'fulfilled') {
+            setPrograms(normalizeList(progResult.value));
+        } else {
+            console.error(progResult.reason);
+            showToast(apiError(progResult.reason), 'error');
+        }
+        setLoading(false);
     };
 
     useEffect(() => { loadBase(); }, [token]);

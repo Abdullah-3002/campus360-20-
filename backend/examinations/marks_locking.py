@@ -7,6 +7,9 @@ Timeline:
      pre-mid + mid-term locked unless admin approves per student+exam
   3. Grace week (after end_date, within 7 days): post-mid + final still editable
   4. After grace: all locked unless admin approves per student+exam
+
+Offering-level lock (marks_locked / marks_unlock_until) applies after teacher submits
+final marks. Per-student MarksEditPermission can override any lock.
 """
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ PERIOD_POST_MID = 'post_mid'
 PERIOD_FINAL = 'final'
 
 FIRST_HALF_PERIODS = {PERIOD_PRE_MID, PERIOD_MID_TERM}
-SECOND_HALF_PERIODS = {PERIOD_POST_MID, PERIOD_FINAL}
+SECOND_HALF_PERIODS = {PERIOD_FINAL}
 
 PHASE_FIRST_HALF = 'first_half'
 PHASE_SECOND_HALF = 'second_half'
@@ -28,9 +31,9 @@ PHASE_GRACE = 'grace'
 PHASE_ARCHIVED = 'archived'
 
 PERIOD_LABELS = {
-    PERIOD_PRE_MID: 'Assignment 1, Assignment 2, Quiz 1',
+    PERIOD_PRE_MID: 'Continuous Assessment (quizzes, assignments, presentations)',
     PERIOD_MID_TERM: 'Mid Term Exam',
-    PERIOD_POST_MID: 'Assignment 3, Quiz 2',
+    PERIOD_POST_MID: 'Continuous Assessment',
     PERIOD_FINAL: 'Final Term Exam',
 }
 
@@ -70,12 +73,10 @@ def resolve_marks_period(exam_type) -> str:
     if exam_type.marks_period:
         return exam_type.marks_period
     name = (exam_type.type_name or '').lower()
-    if 'assignment 1' in name or 'assignment 2' in name or 'quiz 1' in name:
+    if 'continuous' in name or 'quiz' in name or 'assignment' in name or 'presentation' in name:
         return PERIOD_PRE_MID
     if 'mid' in name and 'term' in name:
         return PERIOD_MID_TERM
-    if 'assignment 3' in name or 'quiz 2' in name:
-        return PERIOD_POST_MID
     if 'final' in name:
         return PERIOD_FINAL
     return PERIOD_PRE_MID
@@ -101,12 +102,44 @@ def get_lock_reason(marks_period: str, phase: str) -> str:
     return 'Marks are locked for this assessment.'
 
 
-def exam_edit_status(exam, user, student_id=None) -> dict:
-    """Return editability info for an exam (optionally per student)."""
+def offering_bulk_unlock_active(offering) -> bool:
+    """True when admin opened a temporary whole-class edit window."""
+    if not offering or not offering.marks_unlock_until:
+        return False
+    return offering.marks_unlock_until > timezone.now()
+
+
+def offering_submission_locked(offering) -> bool:
+    """True when teacher submitted final marks and bulk unlock is not active."""
+    if not offering or not offering.marks_locked:
+        return False
+    return not offering_bulk_unlock_active(offering)
+
+
+def has_active_edit_permission(offering, user, student_id, exam) -> bool:
     from examinations.models import MarksEditPermission
 
+    if not user or not student_id or not offering:
+        return False
+    faculty = getattr(user, 'faculty_profile', None)
+    if not faculty:
+        return False
+    return MarksEditPermission.objects.filter(
+        offering=offering,
+        student_id=student_id,
+        examination=exam,
+        granted_to=faculty,
+        request_status='approved',
+        is_active=True,
+        expires_at__gt=timezone.now(),
+    ).exists()
+
+
+def exam_edit_status(exam, user, student_id=None) -> dict:
+    """Return editability info for an exam (optionally per student)."""
     period = resolve_marks_period(exam.exam_type)
     phase = get_semester_phase(exam.semester)
+    offering = exam.offering
     naturally_editable = is_period_naturally_editable(period, phase)
 
     result = {
@@ -119,6 +152,10 @@ def exam_edit_status(exam, user, student_id=None) -> dict:
         'naturally_editable': naturally_editable,
         'editable': naturally_editable,
         'lock_reason': '' if naturally_editable else get_lock_reason(period, phase),
+        'offering_locked': offering_submission_locked(offering),
+        'offering_bulk_unlock_until': (
+            str(offering.marks_unlock_until) if offering and offering.marks_unlock_until else None
+        ),
     }
 
     if user and getattr(user, 'user_type', None) == 'admin':
@@ -126,25 +163,21 @@ def exam_edit_status(exam, user, student_id=None) -> dict:
         result['lock_reason'] = ''
         return result
 
-    if naturally_editable:
+    if student_id and user and has_active_edit_permission(offering, user, student_id, exam):
+        result['editable'] = True
+        result['lock_reason'] = ''
+        result['admin_override'] = True
         return result
 
-    if student_id and user:
-        faculty = getattr(user, 'faculty_profile', None)
-        if faculty:
-            approved = MarksEditPermission.objects.filter(
-                section=exam.section,
-                student_id=student_id,
-                examination=exam,
-                granted_to=faculty,
-                request_status='approved',
-                is_active=True,
-                expires_at__gt=timezone.now(),
-            ).exists()
-            if approved:
-                result['editable'] = True
-                result['lock_reason'] = ''
-                result['admin_override'] = True
+    if offering_submission_locked(offering):
+        result['editable'] = False
+        result['lock_reason'] = (
+            'Final marks submitted for this course. Request admin approval to edit.'
+        )
+        return result
+
+    if naturally_editable:
+        return result
 
     return result
 
@@ -157,8 +190,8 @@ def can_edit_exam_marks(exam, user, student_id) -> tuple[bool, str]:
 
     if user.user_type == 'teacher':
         faculty = getattr(user, 'faculty_profile', None)
-        if not faculty or exam.section.faculty_id != faculty.faculty_id:
-            return False, 'You can only edit marks for your own sections.'
+        if not faculty or exam.offering.faculty_id != faculty.faculty_id:
+            return False, 'You can only edit marks for your own courses.'
 
     status = exam_edit_status(exam, user, student_id=student_id)
     if status['editable']:

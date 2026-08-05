@@ -44,13 +44,14 @@ INSTALLED_APPS = [
     'academics',
     'students',
     'faculty',
-    'sections',
+    'sections',  # legacy — keep until migrations fully applied
     'enrollments',
     'examinations',
     'attendance',
     'fees',
     'complaints',
     'notifications',
+    'dashboard',
 ]
 
 MIDDLEWARE = [

@@ -1,4 +1,5 @@
-import { apiGet, apiPost } from './api';
+import axios from 'axios';
+import { apiGet, apiPost, BASE_URL, getAuthHeader } from './api';
 
 const BASE = '/fees';
 
@@ -7,6 +8,13 @@ export const createFeeStructure = (data, token) => apiPost(`${BASE}/structures/c
 
 export const listChallans = (token) => apiGet(`${BASE}/challans/`, token);
 export const myChallans = (token) => apiGet(`${BASE}/challans/me/`, token);
+export const downloadMyChallan = async (challanId, token) => {
+  const response = await axios.get(`${BASE_URL}${BASE}/challans/me/${challanId}/download/`, {
+    ...getAuthHeader(token),
+    responseType: 'blob',
+  });
+  return response;
+};
 export const generateChallan = (data, token) => apiPost(`${BASE}/challans/generate/`, data, token);
 export const generateSemesterChallans = (data, token) => apiPost(`${BASE}/challans/generate-bulk/`, data, token);
 

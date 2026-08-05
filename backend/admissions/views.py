@@ -3,7 +3,7 @@ from django.shortcuts import render
 import uuid
 from datetime import timedelta
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Q, Exists, OuterRef
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
@@ -14,9 +14,8 @@ from accounts.permissions import require_permission, require_any_permission, IsA
 from accounts.audit import log_audit
 from accounts.models import UserRole, Role
 from students.models import Student, StudentProfile
-from academics.models import DegreeProgram, Semester, ProgramCourse
+from academics.models import DegreeProgram, Semester, ProgramCourse, CourseOffering
 from enrollments.models import Enrollment, CourseRegistration
-from sections.models import Section
 from fees.models import FeeStructure, Challan
 from notifications.models import NotificationType, Notification
 from .models import (
@@ -193,6 +192,27 @@ def _validate_personal_documents(applicant):
     return True, ''
 
 
+ACADEMIC_DOC_TYPES = {
+    'matric': ['matric_marksheet', 'matric_certificate'],
+    'inter': ['inter_marksheet', 'inter_certificate'],
+}
+
+
+def _validate_academic_documents(applicant):
+    """Both matric and inter must have marksheet + certificate uploaded."""
+    uploaded = set(
+        ApplicantDocument.objects.filter(applicant=applicant).values_list('document_type', flat=True)
+    )
+    missing_labels = []
+    for level, doc_types in ACADEMIC_DOC_TYPES.items():
+        for doc_type in doc_types:
+            if doc_type not in uploaded:
+                missing_labels.append(doc_type.replace('_', ' ').title())
+    if missing_labels:
+        return False, f"Missing academic documents: {', '.join(missing_labels)}"
+    return True, ''
+
+
 def _generate_unique_app_number():
     year = timezone.now().year
     for _ in range(20):
@@ -233,6 +253,11 @@ def _sync_user_role(user, role_key, assigned_by=None):
     UserRole.objects.create(user=user, role=role, assigned_by=assigned_by or user)
 
 
+def _get_or_create_offering_for_enrollment(course, program, semester, warnings):
+    from faculty.assignment_utils import resolve_offering_for_enrollment
+    return resolve_offering_for_enrollment(course, program, semester, warnings)
+
+
 def _auto_enroll_student(student, program, performed_by):
     """Enroll a new student in semester-1 program courses and create fee challan."""
     try:
@@ -242,33 +267,33 @@ def _auto_enroll_student(student, program, performed_by):
 
     enrollment, _ = Enrollment.objects.get_or_create(student=student, semester=current_semester)
     program_courses = ProgramCourse.objects.filter(
-        program=program, semester_number=1
-    ).select_related('course')
+        program=program, semester_number=1,
+    ).select_related('course', 'course__department')
 
     enrolled = []
     warnings = []
 
+    if not program_courses.exists():
+        warnings.append(f'No semester-1 courses defined for {program.program_name}.')
+
     for pc in program_courses:
-        section = Section.objects.filter(
-            course=pc.course, semester=current_semester, is_active=True
-        ).first()
-        if not section:
-            warnings.append(f'No section for {pc.course.course_code}')
+        offering = _get_or_create_offering_for_enrollment(pc.course, program, current_semester, warnings)
+        if not offering:
             continue
         if CourseRegistration.objects.filter(enrollment=enrollment, course=pc.course).exists():
             continue
-        if section.enrolled_count >= section.max_capacity:
-            warnings.append(f'Section full for {pc.course.course_code}')
+        if offering.enrolled_count >= offering.max_capacity:
+            warnings.append(f'Course full for {pc.course.course_code}')
             continue
 
         CourseRegistration.objects.create(
             enrollment=enrollment,
             course=pc.course,
-            section=section,
+            offering=offering,
             student=student,
         )
-        section.enrolled_count += 1
-        section.save(update_fields=['enrolled_count'])
+        offering.enrolled_count += 1
+        offering.save(update_fields=['enrolled_count'])
         enrolled.append(pc.course.course_code)
 
     enrollment.total_credit_hours_registered = sum(
@@ -302,7 +327,7 @@ def _auto_enroll_student(student, program, performed_by):
         type_name='Registration',
         defaults={'description': 'Registration notifications'},
     )
-    course_list = ', '.join(enrolled) if enrolled else 'pending section assignment'
+    course_list = ', '.join(enrolled) if enrolled else 'pending course assignment'
     Notification.objects.create(
         notification_type=notif_type,
         recipient=student.user,
@@ -317,6 +342,28 @@ def _auto_enroll_student(student, program, performed_by):
     return {'enrolled_courses': enrolled, 'warnings': warnings}
 
 
+STALE_PURGE_STATUSES = ('pending', 'challan_pending')
+
+
+def _delete_applicant_account(user):
+    """Remove applicant admission data in FK-safe order, then delete the user."""
+    applicant = Applicant.objects.filter(user=user).first()
+    if not applicant:
+        user.delete()
+        return
+
+    with transaction.atomic():
+        for app in AdmissionApplication.objects.filter(applicant=applicant):
+            AdmissionDecision.objects.filter(application=app).delete()
+            AdmissionLog.objects.filter(application=app).delete()
+            ProgramPreference.objects.filter(application=app).delete()
+            app.delete()
+        ApplicantDocument.objects.filter(applicant=applicant).delete()
+        AcademicRecord.objects.filter(applicant=applicant).delete()
+        applicant.delete()
+        user.delete()
+
+
 def _purge_stale_applications():
     """Delete applicants who never uploaded paid challan within 15 days of submission."""
     cutoff = timezone.now() - timedelta(days=15)
@@ -329,7 +376,8 @@ def _purge_stale_applications():
     ).filter(
         has_challan=False,
         submitted_at__lt=cutoff,
-    ).exclude(status='draft').select_related('applicant__user')
+        status__in=STALE_PURGE_STATUSES,
+    ).select_related('applicant__user')
 
     deleted = 0
     seen_users = set()
@@ -338,24 +386,45 @@ def _purge_stale_applications():
         if user_id in seen_users:
             continue
         seen_users.add(user_id)
-        app.applicant.user.delete()
+        _delete_applicant_account(app.applicant.user)
         deleted += 1
     return deleted
 
 
-def _resolve_batch_section(program, batch_year, section_name):
-    if not section_name:
+def _audit_registration_snapshot(registration_info):
+    """JSON-safe subset of registration result for audit logs."""
+    if not registration_info:
         return None
-    from sections.models import BatchSection
-    name = str(section_name).strip()
-    bs = BatchSection.objects.filter(
-        program=program, batch_year=batch_year, section_name__iexact=name,
-    ).first()
-    if bs:
-        return bs
-    return BatchSection.objects.filter(
-        program=program, batch_year=batch_year, section_name__icontains=name,
-    ).first()
+    if registration_info.get('error'):
+        return {'error': registration_info['error']}
+    student = registration_info.get('student')
+    enroll = registration_info.get('enroll_result') or {}
+    return {
+        'registration_number': registration_info.get('registration_number'),
+        'student_id': getattr(student, 'student_id', None),
+        'enrolled_courses': enroll.get('enrolled_courses'),
+        'warnings': enroll.get('warnings'),
+    }
+
+
+def _preference_program_ids(application):
+    ids = list(
+        ProgramPreference.objects.filter(application=application).values_list('program_id', flat=True)
+    )
+    if application.program_id and application.program_id not in ids:
+        ids.append(application.program_id)
+    return ids
+
+
+def _resolve_admin_selected_program(application, selected_program_id):
+    try:
+        program_id = int(selected_program_id)
+    except (TypeError, ValueError):
+        return None
+    allowed = set(_preference_program_ids(application))
+    if program_id not in allowed:
+        return None
+    return DegreeProgram.objects.filter(program_id=program_id).first()
 
 
 def _register_approved_student(application, performed_by):
@@ -367,9 +436,6 @@ def _register_approved_student(application, performed_by):
         return {'error': 'Student record already exists for this user.'}
 
     batch_year = timezone.now().year
-    offered_sec = ''
-    if hasattr(application, 'decision') and application.decision:
-        offered_sec = application.decision.offered_section or ''
 
     existing_count = Student.objects.filter(
         program=application.program,
@@ -377,7 +443,6 @@ def _register_approved_student(application, performed_by):
     ).count()
     registration_number = f"{application.program.program_code}-{batch_year}-{str(existing_count + 1).zfill(4)}"
 
-    bs = _resolve_batch_section(application.program, batch_year, offered_sec)
     student = Student.objects.create(
         user=user,
         applicant=applicant,
@@ -385,8 +450,6 @@ def _register_approved_student(application, performed_by):
         registration_number=registration_number,
         batch_year=batch_year,
         admission_date=timezone.now().date(),
-        batch_section=bs,
-        section=bs.section_name if bs else offered_sec,
     )
     StudentProfile.objects.create(
         student=student,
@@ -443,6 +506,22 @@ def add_academic_record(request):
     if _applicant_has_submitted_application(applicant):
         return _locked_response()
 
+    level = request.data.get('qualification_level')
+    required_docs = {
+        'matric': ['matric_marksheet', 'matric_certificate'],
+        'inter': ['inter_marksheet', 'inter_certificate'],
+    }.get(level, [])
+    if required_docs:
+        uploaded = set(
+            ApplicantDocument.objects.filter(applicant=applicant).values_list('document_type', flat=True)
+        )
+        missing = [d for d in required_docs if d not in uploaded]
+        if missing:
+            return Response(
+                {'error': 'Upload marksheet and certificate for this qualification before saving the record.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
     serializer = AcademicRecordSerializer(data=request.data)
     if serializer.is_valid():
         serializer.save(applicant=applicant)
@@ -462,7 +541,7 @@ def get_academic_records(request):
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated, require_any_permission('admissions.submit_application', 'admissions.view_own_application')])
+@permission_classes([IsAuthenticated, IsAdmissionApplicant])
 def list_admission_programs(request):
     programs = DegreeProgram.objects.select_related('department').filter(
         is_active=True,
@@ -506,6 +585,10 @@ def admission_application(request):
     docs_ok, docs_msg = _validate_personal_documents(applicant)
     if not docs_ok:
         return Response({'error': docs_msg}, status=status.HTTP_400_BAD_REQUEST)
+
+    acad_docs_ok, acad_docs_msg = _validate_academic_documents(applicant)
+    if not acad_docs_ok:
+        return Response({'error': acad_docs_msg}, status=status.HTTP_400_BAD_REQUEST)
 
     resolved_preferences = []
     for pref in preferences_data:
@@ -626,19 +709,15 @@ def upload_document(request):
     personal_doc_types = ['cnic_front', 'cnic_back', 'domicile', 'photograph']
 
     if document_type == 'paid_challan':
-        app = AdmissionApplication.objects.filter(applicant=applicant, status='challan_pending').first()
-        if not app:
-            return Response(
-                {'error': 'No pending admission challan found for your application.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if app.challan_rejected_at:
-            deadline = app.challan_rejected_at + timedelta(days=15)
-            if timezone.now() > deadline:
-                return Response(
-                    {'error': 'Re-upload deadline expired. Contact admissions office.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+        return Response(
+            {
+                'error': (
+                    'Paid challan upload is not required. Download your challan, pay at the '
+                    'university finance office, and wait for Finance to confirm payment.'
+                ),
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
     elif _applicant_has_submitted_application(applicant):
         return _locked_response()
     
@@ -931,17 +1010,18 @@ def delete_academic_record(request, record_id):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated, require_permission('admissions.view_application')])
 def admin_list_applications(request):
-    _purge_stale_applications()
+    try:
+        _purge_stale_applications()
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception('Stale application purge skipped due to error')
 
-    has_paid_challan = ApplicantDocument.objects.filter(
-        applicant_id=OuterRef('applicant_id'),
-        document_type='paid_challan',
-    )
     qs = AdmissionApplication.objects.select_related(
         'applicant', 'applicant__user', 'program', 'program__department'
-    ).prefetch_related('preferences', 'decision').annotate(
-        has_challan=Exists(has_paid_challan)
-    ).filter(has_challan=True).order_by('-submitted_at')
+    ).prefetch_related('preferences', 'decision').filter(
+        Q(challan_paid=True)
+        | Q(status__in=['approved', 'rejected', 'registered', 'waitlist'])
+    ).exclude(status='draft').order_by('-submitted_at')
 
     tab = request.query_params.get('tab')
     if tab == 'pending':
@@ -1011,8 +1091,6 @@ def make_decision(request, application_id):
     except AdmissionApplication.DoesNotExist:
         return Response({'error': 'Application not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    if hasattr(application, 'decision'):
-       application.decision.delete()
     decision_value = request.data.get('decision')
     if decision_value not in ['approved', 'rejected', 'waitlist']:
         return Response(
@@ -1035,6 +1113,21 @@ def make_decision(request, application_id):
 
     prev = application.status
     registration_info = None
+    selected_program_id = request.data.get('selected_program_id')
+
+    if decision_value == 'approved':
+        if not selected_program_id:
+            return Response(
+                {'error': 'Please select a final program from the applicant preferences.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        selected_program = _resolve_admin_selected_program(application, selected_program_id)
+        if not selected_program:
+            return Response(
+                {'error': 'Selected program must be one of the applicant\'s listed preferences.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
     with transaction.atomic():
         if hasattr(application, 'decision') and application.decision:
             application.decision.delete()
@@ -1048,7 +1141,6 @@ def make_decision(request, application_id):
             decided_by=request.user,
             remarks=remarks_val,
             registration_deadline=registration_deadline,
-            offered_section=request.data.get('offered_section', ''),
             rejection_reason=rejection_reason,
             merit_score=request.data.get('merit_score'),
             merit_position=request.data.get('merit_position'),
@@ -1059,8 +1151,9 @@ def make_decision(request, application_id):
             application.rejection_message = rejection_reason or remarks_val
             application.save(update_fields=['status', 'rejection_message'])
         elif decision_value == 'approved':
+            application.program = selected_program
             application.status = 'approved'
-            application.save(update_fields=['status'])
+            application.save(update_fields=['program', 'status'])
             registration_info = _register_approved_student(application, request.user)
             if registration_info.get('error'):
                 return Response({'error': registration_info['error']}, status=status.HTTP_400_BAD_REQUEST)
@@ -1070,8 +1163,12 @@ def make_decision(request, application_id):
 
         new_status = application.status
         _log(application, decision_value, request.user, prev, new_status, request, remarks=remarks_val)
-        log_audit(request, f'admission_{decision_value}', 'admission_application', application.application_id,
-                  new_value={'decision': decision_value, 'registration': registration_info})
+        log_audit(request, f'admission_{decision_value}', 'admission_application', application.id,
+                  new_value={
+                      'decision': decision_value,
+                      'selected_program_id': selected_program_id,
+                      'registration': _audit_registration_snapshot(registration_info),
+                  })
 
     response_data = {
         'message': f'Application {decision_value}.' + (
@@ -1083,6 +1180,9 @@ def make_decision(request, application_id):
     if registration_info and registration_info.get('registration_number'):
         response_data['registration_number'] = registration_info['registration_number']
         response_data['student_id'] = registration_info['student'].student_id
+        enroll = registration_info.get('enroll_result') or {}
+        response_data['enrolled_courses'] = enroll.get('enrolled_courses', [])
+        response_data['enrollment_warnings'] = enroll.get('warnings', [])
     return Response(response_data)
 
 
@@ -1218,11 +1318,6 @@ def confirm_student_registration(request, application_id):
 
     batch_year = timezone.now().year
 
-    # Get offered_section from decision
-    offered_sec = None
-    if hasattr(application, 'decision'):
-        offered_sec = application.decision.offered_section
-
     with transaction.atomic():
         existing_count = Student.objects.select_for_update().filter(
             program=application.program,
@@ -1238,7 +1333,6 @@ def confirm_student_registration(request, application_id):
             registration_number=registration_number,
             batch_year=batch_year,
             admission_date=timezone.now().date(),
-            section=offered_sec,
         )
         
         # Populate StudentProfile copying from Applicant profile details

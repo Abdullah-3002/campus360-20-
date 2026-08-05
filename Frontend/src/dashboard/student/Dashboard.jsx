@@ -9,13 +9,14 @@ import { getMyStudentProfile, updateMyStudentProfile } from '../../services/stud
 import DashboardLayout from '../shared/DashboardLayout';
 import { LayoutDashboardIcon, BookIcon, ClipboardIcon, FileTextIcon, BellIcon, ShieldIcon, UserIcon } from '../Icons';
 import StudentDashboardHomePage from './DashboardHomePage';
-import { MyEnrollmentsPage, MyGradesPage, MyAttendancePage, MyFeesPage, MyComplaintsPage, MyNotificationsPage, MyAnnouncementsPage, MyLeavesPage } from './Pages/StudentModulePages';
+import MyTranscriptPage from './Pages/MyTranscriptPage';
+import { MyEnrollmentsPage, MyGradesPage, MyAttendancePage, MyFeesPage, MyProfilePage, MyComplaintsPage, MyNotificationsPage, MyAnnouncementsPage, MyLeavesPage } from './Pages/StudentModulePages';
 import ChangePasswordPage from '../applicant/Pages/ChangePasswordPage';
 import { LoadingSpinner } from '../shared/helpers';
 
 const STUDENT_BASE = '/student';
 
-const ProfileCompletionForm = ({ profileForm, setProfileForm, onSubmit, submitting }) => (
+const ProfileCompletionForm = ({ profileForm, setProfileForm, onSubmit, submitting, profileLocked }) => (
     <div className="page-container fade-in">
         <div className="form-card" style={{ maxWidth: '750px', margin: '30px auto', borderTop: '4px solid #ef4444' }}>
             <div className="section-header">
@@ -25,42 +26,49 @@ const ProfileCompletionForm = ({ profileForm, setProfileForm, onSubmit, submitti
                     <p style={{ color: '#666', margin: '4px 0 0 0' }}>Before exploring your campus dashboard, please complete your remaining student profile details.</p>
                 </div>
             </div>
+            {profileLocked && (
+                <div style={{ marginTop: 16, padding: '12px 16px', background: '#fef3c7', borderRadius: 6 }}>
+                    Your profile is locked by admin. Contact the office to update details.
+                </div>
+            )}
             <form onSubmit={onSubmit} style={{ marginTop: '20px' }}>
                 <div className="two-column-grid" style={{ marginBottom: '20px' }}>
                     <div className="field-group">
                         <label className="field-label">Blood Group <span className="required">*</span></label>
-                        <select className="field-input field-select" value={profileForm.blood_group} onChange={e => setProfileForm({ ...profileForm, blood_group: e.target.value })}>
+                        <select className="field-input field-select" disabled={profileLocked} value={profileForm.blood_group} onChange={e => setProfileForm({ ...profileForm, blood_group: e.target.value })}>
                             {['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'].map(bg => <option key={bg} value={bg}>{bg}</option>)}
                         </select>
                     </div>
                     <div className="field-group">
                         <label className="field-label">Guardian Phone Number <span className="required">*</span></label>
-                        <input type="text" className="field-input" placeholder="03001234567" value={profileForm.guardian_phone} onChange={e => setProfileForm({ ...profileForm, guardian_phone: e.target.value })} required />
+                        <input type="text" className="field-input" placeholder="03001234567" disabled={profileLocked} value={profileForm.guardian_phone} onChange={e => setProfileForm({ ...profileForm, guardian_phone: e.target.value })} required />
                     </div>
                     <div className="field-group">
                         <label className="field-label">Guardian Occupation <span className="required">*</span></label>
-                        <input type="text" className="field-input" placeholder="e.g. Business / Government Employee" value={profileForm.guardian_occupation} onChange={e => setProfileForm({ ...profileForm, guardian_occupation: e.target.value })} required />
+                        <input type="text" className="field-input" placeholder="e.g. Business / Government Employee" disabled={profileLocked} value={profileForm.guardian_occupation} onChange={e => setProfileForm({ ...profileForm, guardian_occupation: e.target.value })} required />
                     </div>
                     <div className="field-group">
                         <label className="field-label">Residential Address <span className="required">*</span></label>
-                        <input type="text" className="field-input" placeholder="Current residential address" value={profileForm.residential_address} onChange={e => setProfileForm({ ...profileForm, residential_address: e.target.value })} required />
+                        <input type="text" className="field-input" placeholder="Current residential address" disabled={profileLocked} value={profileForm.residential_address} onChange={e => setProfileForm({ ...profileForm, residential_address: e.target.value })} required />
                     </div>
                 </div>
                 <div className="two-column-grid" style={{ marginBottom: '20px' }}>
                     <div className="field-group">
                         <label className="field-label">Medical Conditions (Optional)</label>
-                        <input type="text" className="field-input" placeholder="None or specify" value={profileForm.medical_conditions} onChange={e => setProfileForm({ ...profileForm, medical_conditions: e.target.value })} />
+                        <input type="text" className="field-input" placeholder="None or specify" disabled={profileLocked} value={profileForm.medical_conditions} onChange={e => setProfileForm({ ...profileForm, medical_conditions: e.target.value })} />
                     </div>
                     <div className="field-group">
                         <label className="field-label">Disabilities (Optional)</label>
-                        <input type="text" className="field-input" placeholder="None or specify" value={profileForm.disabilities} onChange={e => setProfileForm({ ...profileForm, disabilities: e.target.value })} />
+                        <input type="text" className="field-input" placeholder="None or specify" disabled={profileLocked} value={profileForm.disabilities} onChange={e => setProfileForm({ ...profileForm, disabilities: e.target.value })} />
                     </div>
                 </div>
+                {!profileLocked && (
                 <div className="form-actions">
                     <button type="submit" className="btn-save" disabled={submitting}>
                         {submitting ? 'Saving Details...' : 'Save Profile & Continue to Dashboard'}
                     </button>
                 </div>
+                )}
             </form>
         </div>
     </div>
@@ -75,6 +83,7 @@ const StudentDashboard = () => {
     const [loadingProfile, setLoadingProfile] = useState(true);
     const [profileIncomplete, setProfileIncomplete] = useState(false);
     const [submittingProfile, setSubmittingProfile] = useState(false);
+    const [profileLocked, setProfileLocked] = useState(false);
     const [registrationNumber, setRegistrationNumber] = useState('');
 
     const [profileForm, setProfileForm] = useState({
@@ -92,6 +101,7 @@ const StudentDashboard = () => {
             const stData = await getMyStudentProfile(token);
             const prof = stData.profile || {};
             if (stData.registration_number) setRegistrationNumber(stData.registration_number);
+            setProfileLocked(!!prof.profile_locked);
             if (!prof.blood_group || !prof.guardian_phone || !prof.guardian_occupation || !prof.residential_address) {
                 setProfileIncomplete(true);
                 setProfileForm({
@@ -137,8 +147,10 @@ const StudentDashboard = () => {
 
     const navItems = useMemo(() => [
         { id: 'home', label: 'Dashboard', icon: <LayoutDashboardIcon />, always: true },
+        { id: 'profile', label: 'My Profile', icon: <UserIcon />, always: true },
         { id: 'enrollments', label: 'My Enrollments', icon: <BookIcon size={20} />, permission: 'enrollments.view_own_enrollment' },
         { id: 'grades', label: 'My Grades', icon: <FileTextIcon />, permission: 'examinations.view_own_grades' },
+        { id: 'transcript', label: 'My Transcript', icon: <FileTextIcon />, permission: 'examinations.view_own_grades' },
         { id: 'attendance', label: 'My Attendance', icon: <ClipboardIcon size={20} />, permission: 'attendance.view_own_attendance' },
         { id: 'fees', label: 'My Fees', icon: <FileTextIcon />, permission: 'fees.view_own_fees' },
         { id: 'complaints', label: 'My Complaints', icon: <BellIcon size={20} />, permissions: ['complaints.view_own_complaint', 'complaints.create_complaint'] },
@@ -164,6 +176,7 @@ const StudentDashboard = () => {
             setProfileForm={setProfileForm}
             onSubmit={handleProfileSubmit}
             submitting={submittingProfile}
+            profileLocked={profileLocked}
         />
     );
 
@@ -184,6 +197,7 @@ const StudentDashboard = () => {
             ) : (
                 <Routes>
                     <Route index element={<StudentDashboardHomePage onNavigate={onNavigate} />} />
+                    <Route path="profile" element={<MyProfilePage />} />
                     <Route path="enrollments" element={
                         <RequirePermission permission="enrollments.view_own_enrollment">
                             <MyEnrollmentsPage />
@@ -192,6 +206,11 @@ const StudentDashboard = () => {
                     <Route path="grades" element={
                         <RequirePermission permission="examinations.view_own_grades">
                             <MyGradesPage />
+                        </RequirePermission>
+                    } />
+                    <Route path="transcript" element={
+                        <RequirePermission permission="examinations.view_own_grades">
+                            <MyTranscriptPage />
                         </RequirePermission>
                     } />
                     <Route path="attendance" element={

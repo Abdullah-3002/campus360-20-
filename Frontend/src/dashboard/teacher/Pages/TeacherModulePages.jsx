@@ -1,11 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../../context/AuthContext';
 import { getMySections, getSectionStudents, submitFinalMarks } from '../../../services/sectionsService';
-import { listExaminations, enterMarks, listMarks, requestMarksEdit, getMarksLockStatus } from '../../../services/examinationsService';
+import {
+    listExaminations, enterMarks, listMarks, requestMarksEdit, getMarksLockStatus,
+    createContinuousAssessment, requestOfferingMarksEdit,
+} from '../../../services/examinationsService';
 import { listAttendance, markAttendance, nextLectureNumber, teacherLeaves, reviewLeave } from '../../../services/attendanceService';
 import { listNotifications, listAnnouncements, createAnnouncement, getAnnouncementTargetOptions } from '../../../services/notificationsService';
 import { normalizeList } from '../../../services/api';
 import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass } from '../../shared/helpers';
+import ModalPortal from '../../shared/ModalPortal';
 import { PlusIcon, BookIcon, ClipboardIcon, FileIcon, BellIcon, XIcon } from '../../Icons';
 
 export const TeacherProfileModal = ({ profile, loading, onClose }) => (
@@ -45,27 +49,106 @@ export const TeacherProfileModal = ({ profile, loading, onClose }) => (
 
 export const TeacherSectionsPage = () => {
     const { token } = useAuth();
+    const { showToast, Toast } = useToast();
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [tab, setTab] = useState('active');
+    const [editModal, setEditModal] = useState(null);
+    const [editReason, setEditReason] = useState('');
+    const [submittingEdit, setSubmittingEdit] = useState(false);
+
     useEffect(() => { if (token) getMySections(token).then(d => setItems(normalizeList(d))).catch(console.error).finally(() => setLoading(false)); }, [token]);
-    const { paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['section_name', 'course_code']);
+    const active = items.filter(i => i.is_active && !i.marks_locked);
+    const completed = items.filter(i => i.marks_locked);
+    const shown = tab === 'completed' ? completed : active;
+    const { paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(shown, ['course_code', 'faculty_name']);
+
+    const submitOfferingEditRequest = async () => {
+        if (!editModal || !editReason.trim()) {
+            alert('Please enter a reason for the edit request.');
+            return;
+        }
+        setSubmittingEdit(true);
+        try {
+            await requestOfferingMarksEdit({
+                offering_id: editModal.offering_id || editModal.section_id,
+                reason: editReason.trim(),
+            }, token);
+            showToast('Marks edit request submitted to admin');
+            setEditModal(null);
+            setEditReason('');
+        } catch (e) {
+            alert(e.response?.data?.error || 'Failed to submit request');
+        } finally {
+            setSubmittingEdit(false);
+        }
+    };
+
     if (loading) return <LoadingSpinner />;
     return (
         <div className="page-container fade-in">
-            <PageHeader breadcrumb="DASHBOARD > SECTIONS" title="My Sections" />
+            {Toast}
+            <PageHeader breadcrumb="DASHBOARD > COURSES" title="My Courses" />
+            <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+                <button type="button" className={tab === 'active' ? 'btn-save' : 'btn-secondary'} onClick={() => setTab('active')}>Active ({active.length})</button>
+                <button type="button" className={tab === 'completed' ? 'btn-save' : 'btn-secondary'} onClick={() => setTab('completed')}>Completed ({completed.length})</button>
+            </div>
             <div className="form-card">
                 <div className="data-table-wrapper">
                     <table className="data-table">
-                        <thead><tr><th>Sr#</th><th>Section</th><th>Course</th><th>Capacity</th><th>Status</th></tr></thead>
+                        <thead><tr><th>Sr#</th><th>Course</th><th>Program</th><th>Enrolled</th><th>Status</th>{tab === 'completed' && <th>Action</th>}</tr></thead>
                         <tbody>
-                            {paginated.length === 0 ? <EmptyRow colSpan={5} icon={<BookIcon size={20} />} title="No sections assigned" /> : paginated.map((item, i) => (
-                                <tr key={i}><td>{(page-1)*pageSize+i+1}</td><td>{item.section_name}</td><td>{item.course_code || '—'}</td><td>{item.capacity}</td><td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || 'ACTIVE'}</span></td></tr>
+                            {paginated.length === 0 ? <EmptyRow colSpan={tab === 'completed' ? 6 : 5} icon={<BookIcon size={20} />} title={tab === 'completed' ? 'No completed courses' : 'No active courses'} /> : paginated.map((item, i) => (
+                                <tr key={i}>
+                                    <td>{(page-1)*pageSize+i+1}</td>
+                                    <td>{item.course_code || '—'}</td>
+                                    <td>{item.program_code || item.program_name || '—'}</td>
+                                    <td>{item.enrolled_count}/{item.max_capacity}</td>
+                                    <td><span className={getStatusBadgeClass(item.marks_locked ? 'completed' : 'active')}>{item.marks_locked ? 'COMPLETED' : 'ACTIVE'}</span></td>
+                                    {tab === 'completed' && (
+                                        <td>
+                                            <button type="button" className="action-btn view-btn" onClick={() => { setEditModal(item); setEditReason(''); }}>
+                                                Request Edit
+                                            </button>
+                                        </td>
+                                    )}
+                                </tr>
                             ))}
                         </tbody>
                     </table>
                 </div>
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
+
+            {editModal && (
+                <ModalPortal isOpen={!!editModal}>
+                    <div className="modal-overlay" onClick={() => setEditModal(null)}>
+                        <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 480 }}>
+                            <div className="modal-header">
+                                <h3>Request Marks Edit — {editModal.course_code}</h3>
+                                <button className="close-btn" onClick={() => setEditModal(null)}><XIcon /></button>
+                            </div>
+                            <div className="modal-body">
+                                <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
+                                    Admin approval unlocks this course for editing until you re-submit final marks.
+                                </p>
+                                <div className="field-group">
+                                    <label className="field-label">Reason <span className="required">*</span></label>
+                                    <textarea className="field-input field-textarea" rows={3} value={editReason}
+                                        onChange={e => setEditReason(e.target.value)}
+                                        placeholder="Explain why marks need correction..." />
+                                </div>
+                            </div>
+                            <div className="modal-footer">
+                                <button className="btn-secondary" onClick={() => setEditModal(null)}>Cancel</button>
+                                <button className="btn-primary" onClick={submitOfferingEditRequest} disabled={submittingEdit}>
+                                    {submittingEdit ? 'Submitting...' : 'Submit Request'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </ModalPortal>
+            )}
         </div>
     );
 };
@@ -94,7 +177,7 @@ export const TeacherAttendancePage = () => {
             getMySections(token).then(d => {
                 const list = normalizeList(d);
                 setSections(list);
-                if (list.length > 0) setSelectedSection(list[0].section_id);
+                if (list.length > 0) setSelectedSection(String(list[0].offering_id || list[0].section_id));
             }).catch(console.error);
         }
     }, [token]);
@@ -147,7 +230,7 @@ export const TeacherAttendancePage = () => {
         
         try {
             await markAttendance({
-                section_id: parseInt(selectedSection, 10),
+                offering_id: parseInt(selectedSection, 10),
                 attendance_date: attendanceDate,
                 lecture_number: lectureNumber,
                 topic_covered: topicCovered,
@@ -161,7 +244,7 @@ export const TeacherAttendancePage = () => {
         }
     };
 
-    const { paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['section_name', 'topic_covered']);
+    const { paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['course_code', 'faculty_name', 'topic_covered']);
 
     if (loading) return <LoadingSpinner />;
     return (
@@ -179,7 +262,7 @@ export const TeacherAttendancePage = () => {
                             {paginated.length === 0 ? <EmptyRow colSpan={5} icon={<ClipboardIcon size={20} />} title="No attendance sessions marked yet" /> : paginated.map((item, i) => (
                                 <tr key={i}>
                                     <td>{(page-1)*pageSize+i+1}</td>
-                                    <td>{item.section_name || item.course_code || 'Section'}</td>
+                                    <td>{item.course_code || item.faculty_name || 'Course'}</td>
                                     <td>{formatDate(item.attendance_date || item.date)}</td>
                                     <td>{item.lecture_number || '1'}</td>
                                     <td>{item.topic_covered || '—'}</td>
@@ -203,7 +286,7 @@ export const TeacherAttendancePage = () => {
                                 <div className="field-group">
                                     <label className="field-label">Course Section</label>
                                     <select className="field-input field-select" value={selectedSection} onChange={e => setSelectedSection(e.target.value)}>
-                                        {sections.map(s => <option key={s.section_id} value={s.section_id}>{s.course_code} - {s.section_name}</option>)}
+                                        {sections.map(s => <option key={s.offering_id || s.section_id} value={s.offering_id || s.section_id}>{s.course_code} — {s.faculty_name || 'Course'}</option>)}
                                     </select>
                                 </div>
                                 <div className="field-group">
@@ -286,6 +369,11 @@ export const TeacherExaminationsPage = () => {
     const [requestingEdit, setRequestingEdit] = useState(false);
     const [lockStatus, setLockStatus] = useState(null);
     const [studentEditMap, setStudentEditMap] = useState({});
+    const [editRequestModal, setEditRequestModal] = useState(null);
+    const [editRequestForm, setEditRequestForm] = useState({ reason: '', hours: 48 });
+    const [showContinuousModal, setShowContinuousModal] = useState(false);
+    const [continuousForm, setContinuousForm] = useState({ offering_id: '', exam_name: '', weight_percentage: '', total_marks: 100 });
+    const [creatingContinuous, setCreatingContinuous] = useState(false);
 
     useEffect(() => {
         if (!token) return;
@@ -301,9 +389,10 @@ export const TeacherExaminationsPage = () => {
         setLockStatus(null);
         setStudentEditMap({});
         try {
+            const offeringId = exam.offering || exam.section;
             const [marksData, secStudents, lockData] = await Promise.all([
                 listMarks(exam.exam_id, token),
-                exam.section ? getSectionStudents(exam.section, token) : Promise.resolve([]),
+                offeringId ? getSectionStudents(offeringId, token) : Promise.resolve([]),
                 getMarksLockStatus({ exam_id: exam.exam_id }, token),
             ]);
             const markList = normalizeList(marksData);
@@ -343,23 +432,38 @@ export const TeacherExaminationsPage = () => {
         }
     };
 
-    const handleRequestMarksEdit = async (studentId) => {
-        if (!selectedExam?.section) {
-            alert('This exam is not linked to a section.');
+    const openEditRequestModal = (student) => {
+        const offeringId = selectedExam?.offering || selectedExam?.section;
+        if (!offeringId) {
+            alert('This exam is not linked to a course assignment.');
             return;
         }
-        const promptReason = window.prompt('Reason for marks edit request:');
-        if (promptReason === null || !promptReason.trim()) return;
+        setEditRequestModal({
+            student_id: student.student_id,
+            student_name: student.username,
+            registration_number: student.registration_number,
+        });
+        setEditRequestForm({ reason: '', hours: 48 });
+    };
+
+    const submitEditRequest = async () => {
+        if (!editRequestModal || !selectedExam) return;
+        if (!editRequestForm.reason.trim()) {
+            alert('Please enter a reason for the edit request.');
+            return;
+        }
+        const offeringId = selectedExam.offering || selectedExam.section;
         setRequestingEdit(true);
         try {
             await requestMarksEdit({
-                section_id: selectedExam.section,
-                student_id: studentId,
+                offering_id: offeringId,
+                student_id: editRequestModal.student_id,
                 exam_id: selectedExam.exam_id,
-                reason: promptReason.trim(),
-                hours: 48,
+                reason: editRequestForm.reason.trim(),
+                hours: parseInt(editRequestForm.hours, 10) || 48,
             }, token);
             showToast('Marks edit request submitted');
+            setEditRequestModal(null);
         } catch (e) {
             alert(e.response?.data?.error || 'Failed to submit request');
         } finally {
@@ -372,11 +476,44 @@ export const TeacherExaminationsPage = () => {
         try {
             await submitFinalMarks(sectionId, token);
             showToast('Final marks submitted. Section locked.');
+            const [exams, secs] = await Promise.all([
+                listExaminations(token).then(d => normalizeList(d)),
+                getMySections(token).then(d => normalizeList(d)),
+            ]);
+            setItems(exams);
+            setSections(secs);
         } catch (e) {
             alert(e.response?.data?.error || 'Failed to submit final marks');
         }
     };
 
+    const submitContinuousAssessment = async () => {
+        const { offering_id, exam_name, weight_percentage, total_marks } = continuousForm;
+        if (!offering_id || !exam_name.trim() || weight_percentage === '') {
+            alert('Course, assessment name, and weight are required.');
+            return;
+        }
+        setCreatingContinuous(true);
+        try {
+            await createContinuousAssessment({
+                offering_id: parseInt(offering_id, 10),
+                exam_name: exam_name.trim(),
+                weight_percentage: parseFloat(weight_percentage),
+                total_marks: parseFloat(total_marks) || 100,
+            }, token);
+            showToast('Continuous assessment created');
+            setShowContinuousModal(false);
+            setContinuousForm({ offering_id: '', exam_name: '', weight_percentage: '', total_marks: 100 });
+            const exams = await listExaminations(token).then(d => normalizeList(d));
+            setItems(exams);
+        } catch (e) {
+            alert(e.response?.data?.error || 'Failed to create assessment');
+        } finally {
+            setCreatingContinuous(false);
+        }
+    };
+
+    const activeSections = sections.filter(s => s.is_active && !s.marks_locked);
     const { paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['exam_name']);
     if (loading) return <LoadingSpinner />;
     return (
@@ -385,10 +522,18 @@ export const TeacherExaminationsPage = () => {
             <PageHeader breadcrumb="DASHBOARD > EXAMINATIONS" title="Examinations & Marks" />
             <div className="form-card">
                 {sections.length > 0 && (
-                    <div className="table-toolbar">
-                        {sections.filter(s => s.is_active && !s.marks_locked).map(s => (
-                            <button key={s.section_id} className="btn-secondary" style={{ marginRight: '8px' }} onClick={() => handleSubmitFinal(s.section_id)}>
-                                Submit Final — {s.course_code} {s.section_name}
+                    <div className="table-toolbar" style={{ flexWrap: 'wrap', gap: 8 }}>
+                        {activeSections.length > 0 && (
+                            <button type="button" className="btn-primary" onClick={() => {
+                                setContinuousForm(f => ({ ...f, offering_id: String(activeSections[0].offering_id || activeSections[0].section_id) }));
+                                setShowContinuousModal(true);
+                            }}>
+                                Add Continuous Assessment
+                            </button>
+                        )}
+                        {activeSections.map(s => (
+                            <button key={s.offering_id || s.section_id} className="btn-secondary" onClick={() => handleSubmitFinal(s.offering_id || s.section_id)}>
+                                Submit Final — {s.course_code}
                             </button>
                         ))}
                     </div>
@@ -410,7 +555,8 @@ export const TeacherExaminationsPage = () => {
             </div>
 
             {showMarksModal && selectedExam && (
-                <div className="modal-overlay">
+                <ModalPortal isOpen={showMarksModal}>
+                <div className="modal-overlay" onClick={() => setShowMarksModal(false)}>
                     <div className="glass-modal" style={{ maxWidth: '650px', width: '90%' }}>
                         <div className="modal-header">
                             <h3>Enter Marks — {selectedExam.exam_name}</h3>
@@ -446,7 +592,7 @@ export const TeacherExaminationsPage = () => {
                                             </td>
                                             <td>
                                                 {!canEdit && examFullyLocked && (
-                                                    <button className="action-btn" disabled={requestingEdit} onClick={() => handleRequestMarksEdit(s.student_id)}>
+                                                    <button className="action-btn" disabled={requestingEdit} onClick={() => openEditRequestModal(s)}>
                                                         Request Edit
                                                     </button>
                                                 )}
@@ -466,6 +612,102 @@ export const TeacherExaminationsPage = () => {
                         </div>
                     </div>
                 </div>
+                </ModalPortal>
+            )}
+
+            {showContinuousModal && (
+                <ModalPortal isOpen={showContinuousModal}>
+                    <div className="modal-overlay" onClick={() => setShowContinuousModal(false)}>
+                        <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 480 }}>
+                            <div className="modal-header">
+                                <h3>Add Continuous Assessment</h3>
+                                <button className="close-btn" onClick={() => setShowContinuousModal(false)}><XIcon /></button>
+                            </div>
+                            <div className="modal-body">
+                                <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
+                                    Continuous components share a 30% cap (Mid 30%, Final 40%).
+                                </p>
+                                <div className="field-group">
+                                    <label className="field-label">Course</label>
+                                    <select className="field-input field-select" value={continuousForm.offering_id}
+                                        onChange={e => setContinuousForm({ ...continuousForm, offering_id: e.target.value })}>
+                                        <option value="">Select course</option>
+                                        {activeSections.map(s => (
+                                            <option key={s.offering_id || s.section_id} value={s.offering_id || s.section_id}>
+                                                {s.course_code}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div className="field-group">
+                                    <label className="field-label">Assessment Name</label>
+                                    <input className="field-input" placeholder="e.g. Quiz 2, Assignment 3"
+                                        value={continuousForm.exam_name}
+                                        onChange={e => setContinuousForm({ ...continuousForm, exam_name: e.target.value })} />
+                                </div>
+                                <div className="two-column-grid">
+                                    <div className="field-group">
+                                        <label className="field-label">Weight (% of final)</label>
+                                        <input type="number" className="field-input" min={1} max={30} step={0.5}
+                                            value={continuousForm.weight_percentage}
+                                            onChange={e => setContinuousForm({ ...continuousForm, weight_percentage: e.target.value })} />
+                                    </div>
+                                    <div className="field-group">
+                                        <label className="field-label">Total Marks</label>
+                                        <input type="number" className="field-input" min={1}
+                                            value={continuousForm.total_marks}
+                                            onChange={e => setContinuousForm({ ...continuousForm, total_marks: e.target.value })} />
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="modal-footer">
+                                <button className="btn-secondary" onClick={() => setShowContinuousModal(false)}>Cancel</button>
+                                <button className="btn-primary" onClick={submitContinuousAssessment} disabled={creatingContinuous}>
+                                    {creatingContinuous ? 'Creating...' : 'Create'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </ModalPortal>
+            )}
+
+            {editRequestModal && (
+                <ModalPortal isOpen={!!editRequestModal}>
+                <div className="modal-overlay" onClick={() => setEditRequestModal(null)}>
+                    <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 480 }}>
+                        <div className="modal-header">
+                            <h3>Request Marks Edit</h3>
+                            <button className="close-btn" onClick={() => setEditRequestModal(null)}><XIcon /></button>
+                        </div>
+                        <div className="modal-body">
+                            <p><strong>Student:</strong> {editRequestModal.registration_number} — {editRequestModal.student_name}</p>
+                            <p><strong>Exam:</strong> {selectedExam?.exam_name}</p>
+                            {lockStatus?.lock_reason && (
+                                <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginBottom: 12 }}>{lockStatus.lock_reason}</p>
+                            )}
+                            <div className="field-group">
+                                <label className="field-label">Reason <span className="required">*</span></label>
+                                <textarea className="field-input field-textarea" rows={3}
+                                    value={editRequestForm.reason}
+                                    onChange={e => setEditRequestForm({ ...editRequestForm, reason: e.target.value })}
+                                    placeholder="Explain why marks need to be corrected..." />
+                            </div>
+                            <div className="field-group">
+                                <label className="field-label">Requested access (hours)</label>
+                                <input type="number" className="field-input" min={1} max={168}
+                                    value={editRequestForm.hours}
+                                    onChange={e => setEditRequestForm({ ...editRequestForm, hours: e.target.value })} />
+                            </div>
+                        </div>
+                        <div className="modal-footer">
+                            <button className="btn-secondary" onClick={() => setEditRequestModal(null)}>Cancel</button>
+                            <button className="btn-primary" onClick={submitEditRequest} disabled={requestingEdit}>
+                                {requestingEdit ? 'Submitting...' : 'Submit Request'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                </ModalPortal>
             )}
         </div>
     );
@@ -537,7 +779,7 @@ export const TeacherLeavesPage = () => {
                                 <tr key={item.leave_id}>
                                     <td>{i + 1}</td>
                                     <td>{item.student_name} ({item.student_reg})</td>
-                                    <td>{item.course_code} — {item.section_name}</td>
+                                    <td>{item.course_code} — {item.faculty_name || '—'}</td>
                                     <td>{formatDate(item.start_date)} – {formatDate(item.end_date)}</td>
                                     <td>{item.reason}</td>
                                     <td>

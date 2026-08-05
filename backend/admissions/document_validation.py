@@ -40,10 +40,13 @@ MIN_OCR_TEXT_LEN = {
 PHOTO_TYPES = {'photograph'}
 
 NAME_VALIDATED_TYPES = {
-    'cnic_front', 'cnic_back', 'domicile',
+    'cnic_front', 'domicile',
     'matric_marksheet', 'matric_certificate',
     'inter_marksheet', 'inter_certificate',
 }
+
+# CNIC back typically shows address / fingerprints — no applicant name to match.
+CNIC_BACK_AUTO_PASS_TYPES = {'cnic_back'}
 
 MARKSHEET_TYPES = {
     'matric_marksheet', 'matric_certificate',
@@ -403,6 +406,33 @@ def validate_document_upload(
                 blur_score=blur,
             )
         return DocumentValidationResult(True, ocr_text='photograph: ok', blur_score=blur, auto_verified=False)
+
+    if document_type in CNIC_BACK_AUTO_PASS_TYPES:
+        ocr = run_ocr(file_bytes, file_ext, max_pages=1)
+        if ocr.is_blurry:
+            return DocumentValidationResult(
+                False,
+                _blur_reject_message(document_type),
+                blur_score=ocr.blur_score,
+            )
+        if applicant_cnic and not _cnic_in_text(ocr.text, applicant_cnic):
+            return DocumentValidationResult(
+                False,
+                (
+                    'CNIC number on the back side does not match your profile CNIC. '
+                    'Please re-upload the correct CNIC back scan.'
+                ),
+                ocr_text=ocr.text[:300],
+                confidence=ocr.confidence,
+                blur_score=ocr.blur_score or blur,
+            )
+        return DocumentValidationResult(
+            ok=True,
+            ocr_text=ocr.text[:500] if ocr.text else 'cnic_back: cnic verified',
+            confidence=ocr.confidence,
+            auto_verified=True,
+            blur_score=ocr.blur_score or blur,
+        )
 
     max_pages = 2 if document_type in MARKSHEET_TYPES else 1
     ocr = run_ocr(file_bytes, file_ext, max_pages=max_pages)

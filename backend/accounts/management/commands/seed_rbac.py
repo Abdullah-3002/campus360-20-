@@ -44,9 +44,8 @@ APP_PERMISSIONS = [
     ('admissions.decide_application', 'admissions', 'decide', 'Approve/reject applications'),
     ('admissions.submit_application', 'admissions', 'submit', 'Submit application'),
     ('admissions.view_own_application', 'admissions', 'view_own', 'View own application'),
-    # Sections
-    ('sections.view_section', 'sections', 'view', 'View sections'),
-    ('sections.manage_section', 'sections', 'manage', 'Manage sections and teacher assignment'),
+    ('academics.view_offering', 'academics', 'view', 'View course offerings'),
+    ('academics.manage_offering', 'academics', 'manage', 'Manage course offerings and teacher assignment'),
     # Enrollments
     ('enrollments.view_enrollment', 'enrollments', 'view', 'View enrollments'),
     ('enrollments.view_own_enrollment', 'enrollments', 'view_own', 'View own enrollment'),
@@ -92,7 +91,7 @@ TEACHER_PERMS = {
     'examinations.request_marks_edit', 'attendance.view_attendance', 'attendance.mark_attendance',
     'announcements.view_announcement', 'announcements.create_announcement',
     'complaints.create_complaint', 'complaints.view_own_complaint', 'complaints.use_thread',
-    'faculty.view_own_profile', 'sections.view_section', 'students.view_student',
+    'faculty.view_own_profile', 'academics.view_offering', 'students.view_student',
     'enrollments.view_enrollment',
 }
 

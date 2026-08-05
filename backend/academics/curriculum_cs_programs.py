@@ -9,6 +9,56 @@ credit_hours, theory_credit_hours, lab_credit_hours.
 DEPARTMENT_CODE = 'FCIT'
 
 
+# Real elective courses (replace placeholder slot codes during seed)
+ELECTIVE_CATALOG = {
+    'CS331': ('Machine Learning', 3, 3, 0),
+    'CS432': ('Cloud Computing', 3, 3, 0),
+    'CS441': ('Computer Graphics', 3, 3, 0),
+    'CS451': ('Mobile Application Development', 3, 3, 0),
+    'CS461': ('Information Retrieval', 3, 3, 0),
+    'SE431': ('Software Architecture', 3, 3, 0),
+    'SE442': ('DevOps Practices', 3, 3, 0),
+    'SE451': ('Software Testing Automation', 3, 3, 0),
+    'SE461': ('Cloud Native Development', 3, 3, 0),
+    'SE471': ('Secure Software Design', 3, 3, 0),
+    'AI331': ('Deep Learning', 3, 3, 0),
+    'AI432': ('Natural Language Processing', 3, 3, 0),
+    'AI441': ('Computer Vision', 3, 3, 0),
+    'AI451': ('Reinforcement Learning', 3, 3, 0),
+    'AI461': ('AI Ethics & Governance', 3, 3, 0),
+    'IT431': ('Enterprise Systems', 3, 3, 0),
+    'IT442': ('Cyber Security Operations', 3, 3, 0),
+    'IT451': ('IT Service Management', 3, 3, 0),
+    'IT461': ('Business Intelligence', 3, 3, 0),
+    'IT471': ('Digital Forensics', 3, 3, 0),
+}
+
+ELECTIVE_SLOT_MAP = {
+    'BSCS': {'CS3E1': 'CS331', 'CS4E1': 'CS432', 'CS4E2': 'CS441', 'CS4E3': 'CS451', 'CS4E4': 'CS461'},
+    'BSSE': {'SE5E1': 'SE431', 'SE6E1': 'SE442', 'SE6E2': 'SE451', 'SE6E3': 'SE461', 'SE6E4': 'SE471'},
+    'BSAI': {'AI3E1': 'AI331', 'AI4E1': 'AI432', 'AI4E2': 'AI441', 'AI4E3': 'AI451', 'AI4E4': 'AI461'},
+    'BSIT': {'IT5E1': 'IT431', 'IT6E1': 'IT442', 'IT6E2': 'IT451', 'IT6E3': 'IT461', 'IT6E4': 'IT471'},
+}
+
+
+def resolve_elective_course(program_code, course_data):
+    """Map elective slot placeholder to a real catalog course."""
+    slot_map = ELECTIVE_SLOT_MAP.get(program_code, {})
+    code = course_data['course_code']
+    if code in slot_map:
+        real_code = slot_map[code]
+        name, ch, th, lab = ELECTIVE_CATALOG[real_code]
+        return {
+            **course_data,
+            'course_code': real_code,
+            'course_name': name,
+            'credit_hours': ch,
+            'theory_credit_hours': th,
+            'lab_credit_hours': lab,
+        }
+    return course_data
+
+
 def _c(code, name, course_type, credit_hours, theory, lab):
     return {
         'course_code': code,

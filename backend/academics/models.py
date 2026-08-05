@@ -188,3 +188,89 @@ class ProgramCoursePrerequisite(models.Model):
         if self.min_credit_hours:
             return f"{self.program.program_code}/{self.course.course_code}: {self.min_credit_hours}+ CH"
         return f"{self.program.program_code}/{self.course.course_code}: {self.prerequisite_course.course_code}"
+
+
+class CourseOffering(models.Model):
+    """Teaching assignment: course + semester + faculty (replaces legacy Section)."""
+    OFFERING_TYPE_CHOICES = [
+        ('theory', 'Theory'),
+        ('lab', 'Lab'),
+        ('theory_lab_combined', 'Theory + Lab Combined'),
+    ]
+
+    offering_id        = models.AutoField(primary_key=True)
+    course             = models.ForeignKey(Course, on_delete=models.CASCADE, related_name='offerings')
+    semester           = models.ForeignKey(Semester, on_delete=models.CASCADE, related_name='offerings')
+    faculty            = models.ForeignKey('faculty.Faculty', on_delete=models.RESTRICT, related_name='course_offerings')
+    offering_type      = models.CharField(max_length=30, choices=OFFERING_TYPE_CHOICES, default='theory')
+    max_capacity       = models.IntegerField(default=40)
+    enrolled_count     = models.IntegerField(default=0)
+    is_active          = models.BooleanField(default=True)
+    marks_locked       = models.BooleanField(default=False)
+    marks_unlock_until = models.DateTimeField(null=True, blank=True)
+    created_at         = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'course_offering'
+        unique_together = ['course', 'semester', 'faculty']
+
+    def __str__(self):
+        return f"{self.course.course_code} — {self.semester.semester_name} ({self.faculty})"
+
+
+class CourseOfferingSchedule(models.Model):
+    DAY_CHOICES = [
+        ('Monday', 'Monday'), ('Tuesday', 'Tuesday'), ('Wednesday', 'Wednesday'),
+        ('Thursday', 'Thursday'), ('Friday', 'Friday'), ('Saturday', 'Saturday'),
+    ]
+    SCHEDULE_TYPE_CHOICES = [
+        ('lecture', 'Lecture'), ('lab', 'Lab'), ('tutorial', 'Tutorial'),
+    ]
+
+    schedule_id   = models.AutoField(primary_key=True)
+    offering      = models.ForeignKey(CourseOffering, on_delete=models.CASCADE, related_name='schedules')
+    day_of_week   = models.CharField(max_length=10, choices=DAY_CHOICES)
+    start_time    = models.TimeField()
+    end_time      = models.TimeField()
+    room_number   = models.CharField(max_length=20)
+    building_name = models.CharField(max_length=100, blank=True)
+    schedule_type = models.CharField(max_length=20, choices=SCHEDULE_TYPE_CHOICES, default='lecture')
+    created_at    = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'course_offering_schedule'
+
+    def __str__(self):
+        return f"{self.offering} — {self.day_of_week} {self.start_time}"
+
+
+class AcademicPolicy(models.Model):
+    """Singleton-style institution academic rules (one active row)."""
+    policy_id = models.AutoField(primary_key=True)
+    min_sgpa_pass = models.DecimalField(
+        max_digits=3, decimal_places=2, default=2.0,
+        help_text='Minimum SGPA to pass a semester when no courses failed.',
+    )
+    min_sgpa_probation = models.DecimalField(
+        max_digits=3, decimal_places=2, default=2.0,
+        help_text='If courses failed but SGPA >= this, status is probation instead of fail.',
+    )
+    min_cgpa_graduation = models.DecimalField(
+        max_digits=3, decimal_places=2, default=2.0,
+        help_text='Minimum CGPA required to graduate.',
+    )
+    max_consecutive_probation = models.IntegerField(
+        default=2,
+        help_text='Consecutive probation semesters before dismissal review is flagged.',
+    )
+    max_course_attempts = models.IntegerField(
+        default=3,
+        help_text='Maximum attempts allowed per course (future enforcement).',
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'academic_policy'
+
+    def __str__(self):
+        return 'Academic Policy'

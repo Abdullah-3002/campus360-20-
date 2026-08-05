@@ -11,7 +11,7 @@ const EyeIcon = ({ size = 16 }) => (
     </svg>
 );
 
-const AdmissionListingPage = ({ onCreateNew, readOnly = false }) => {
+const AdmissionListingPage = ({ onCreateNew, onAiRecommendation, readOnly = false }) => {
     const { token } = useAuth();
     const [applications, setApplications] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -278,9 +278,20 @@ const loadChecklistStatus = async () => {
 
     return (
         <div className="page-container fade-in">
-            <div className="page-header-minimal">
-                <div className="breadcrumb-minimal">DASHBOARD &gt; ADMISSION MANAGEMENT &gt; APPLICATIONS</div>
-                <h1 className="page-title-minimal">Admission Management</h1>
+            <div className="page-header-minimal" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
+                <div>
+                    <div className="breadcrumb-minimal">DASHBOARD &gt; ADMISSION MANAGEMENT &gt; APPLICATIONS</div>
+                    <h1 className="page-title-minimal">Admission Management</h1>
+                </div>
+                <button
+                    type="button"
+                    className="btn-verify"
+                    onClick={onAiRecommendation}
+                    title="Get AI-powered degree recommendations based on your profile"
+                    style={{ whiteSpace: 'nowrap' }}
+                >
+                    AI Degree Recommendation
+                </button>
             </div>
 
             {/* Checklist Section */}

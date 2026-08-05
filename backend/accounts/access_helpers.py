@@ -13,19 +13,24 @@ def get_faculty_profile(user):
         return None
 
 
-def teacher_owns_section(user, section) -> bool:
+def teacher_owns_offering(user, offering) -> bool:
     faculty = get_faculty_profile(user)
-    return bool(faculty and section.faculty_id == faculty.faculty_id)
+    return bool(faculty and offering.faculty_id == faculty.faculty_id)
 
 
-def can_view_section_roster(user, section) -> bool:
+def can_view_offering_roster(user, offering) -> bool:
     if user_is_admin(user):
         return user_has_permission(user, 'students.view_student')
     if user.user_type == 'teacher':
-        return teacher_owns_section(user, section) and user_has_permission(
-            user, 'sections.view_section'
+        return teacher_owns_offering(user, offering) and user_has_permission(
+            user, 'academics.view_offering'
         )
     return False
+
+
+# Legacy aliases during transition
+teacher_owns_section = teacher_owns_offering
+can_view_section_roster = can_view_offering_roster
 
 
 def can_view_complaint(user, complaint) -> bool:

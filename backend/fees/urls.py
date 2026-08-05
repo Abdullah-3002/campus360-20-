@@ -8,6 +8,7 @@ urlpatterns = [
     path('challans/', views.list_challans, name='list-challans'),
     path('challans/generate/', views.generate_challan, name='generate-challan'),
     path('challans/me/', views.my_challans, name='my-challans'),
+    path('challans/me/<int:challan_id>/download/', views.download_my_challan, name='download-my-challan'),
 
     path('payments/record/', views.record_payment, name='record-payment'),
     path('payments/', views.list_payments, name='list-payments'),
@@ -15,4 +16,8 @@ urlpatterns = [
     path('challans/generate-bulk/', views.generate_semester_challans, name='generate-semester-challans'),
 
     path('scholarships/', views.scholarships, name='scholarships'),
+
+    path('finance/dashboard/', views.finance_dashboard, name='finance-dashboard'),
+    path('finance/admissions/<int:application_id>/mark-paid/', views.mark_admission_challan_paid, name='mark-admission-paid'),
+    path('finance/challans/<int:challan_id>/mark-paid/', views.mark_student_challan_paid, name='mark-challan-paid'),
 ]

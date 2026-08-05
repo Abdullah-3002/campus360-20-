@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../../context/AuthContext';
-import { listBatchSections } from '../../../services/sectionsService';
 import {
     adminListApplications,
     adminGetApplicationDetail,
@@ -16,11 +15,12 @@ import {
     PageHeader, useTableFilter, TablePagination, LoadingSpinner,
     EmptyRow, useToast, getStatusBadgeClass, formatDate,
 } from '../../shared/helpers';
+import ModalPortal from '../../shared/ModalPortal';
 import { FileTextIcon, EyeIcon, XIcon, CheckCircleIcon } from '../../Icons';
 
 const TAB_FILTERS = [
-    { value: '', label: 'All (with challan)' },
-    { value: 'pending', label: 'Pending' },
+    { value: '', label: 'All (fee confirmed)' },
+    { value: 'pending', label: 'Pending Review' },
     { value: 'accepted', label: 'Accepted' },
     { value: 'rejected', label: 'Rejected' },
 ];
@@ -50,12 +50,12 @@ const AdmissionsReviewPage = () => {
     const [decision, setDecision] = useState('approved');
     const [rejectionReason, setRejectionReason] = useState('');
     const [remarks, setRemarks] = useState('');
-    const [offeredSection, setOfferedSection] = useState('');
-    const [batchSections, setBatchSections] = useState([]);
+    const [selectedProgramId, setSelectedProgramId] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    const [challanSubmitting, setChallanSubmitting] = useState(false);
 
-    const load = async () => {
-        setLoading(true);
+    const load = async ({ silent = false } = {}) => {
+        if (!silent) setLoading(true);
         try {
             const filters = {};
             if (tabFilter) filters.tab = tabFilter;
@@ -67,23 +67,13 @@ const AdmissionsReviewPage = () => {
             console.error(e);
             showToast('Failed to load applications', 'error');
         } finally {
-            setLoading(false);
-        }
-    };
-
-    const fetchBatchSections = async () => {
-        try {
-            const data = await listBatchSections(token);
-            setBatchSections(Array.isArray(data) ? data : []);
-        } catch (e) {
-            console.error(e);
+            if (!silent) setLoading(false);
         }
     };
 
     useEffect(() => { 
         if (token) {
             load();
-            fetchBatchSections();
             listDepartments(token).then(d => setDepartments(normalizeList(d))).catch(console.error);
         }
     }, [token, tabFilter, selectedDept, selectedProgram]);
@@ -101,11 +91,19 @@ const AdmissionsReviewPage = () => {
     const refreshDetail = async (appId) => {
         const data = await adminGetApplicationDetail(appId, token);
         setDetail(data);
+        const prefs = data.preferences || [];
+        if (prefs.length === 1) {
+            const only = prefs[0];
+            setSelectedProgramId(String(only.program_id ?? only.program ?? ''));
+        } else if (data.status === 'registered' && data.program) {
+            setSelectedProgramId(String(data.program));
+        } else {
+            setSelectedProgramId('');
+        }
         if (data.decision) {
             setDecision(data.decision.decision || 'approved');
             setRejectionReason(data.decision.rejection_reason || '');
             setRemarks(data.decision.remarks || '');
-            setOfferedSection(data.decision.offered_section || '');
         }
         return data;
     };
@@ -117,7 +115,7 @@ const AdmissionsReviewPage = () => {
         setDecision('approved');
         setRejectionReason('');
         setRemarks('');
-        setOfferedSection('');
+        setSelectedProgramId('');
         try {
             await refreshDetail(app.id);
         } catch (e) {
@@ -139,15 +137,18 @@ const AdmissionsReviewPage = () => {
     const [challanRemarks, setChallanRemarks] = useState('');
 
     const handleChallanReview = async (action) => {
-        if (!selectedApp) return;
+        if (!selectedApp || challanSubmitting) return;
+        setChallanSubmitting(true);
         try {
-            await adminReviewChallan(selectedApp.id, action, challanRemarks, token);
-            showToast(action === 'accept' ? 'Challan accepted' : 'Challan rejected');
+            const result = await adminReviewChallan(selectedApp.id, action, challanRemarks, token);
+            showToast(result?.message || (action === 'accept' ? 'Challan accepted' : 'Challan rejected'));
             setChallanRemarks('');
             await refreshDetail(selectedApp.id);
-            load();
+            await load({ silent: true });
         } catch (e) {
             alert(e.response?.data?.error || 'Failed to review challan');
+        } finally {
+            setChallanSubmitting(false);
         }
     };
 
@@ -171,17 +172,36 @@ const AdmissionsReviewPage = () => {
             alert('Please provide a rejection reason.');
             return;
         }
+        if (decision === 'approved' && !selectedProgramId) {
+            alert('Please select a final program from the applicant preferences.');
+            return;
+        }
         setSubmitting(true);
         try {
-            await adminMakeDecision(selectedApp.id, {
+            const result = await adminMakeDecision(selectedApp.id, {
                 decision,
                 rejection_reason: rejectionReason,
                 remarks,
-                offered_section: offeredSection,
+                selected_program_id: selectedProgramId ? parseInt(selectedProgramId, 10) : undefined,
             }, token);
-            showToast(decision === 'approved' ? 'Approved — student registered automatically.' : `Application ${decision}.`);
+            if (decision === 'approved') {
+                const enrolled = result?.enrolled_courses || [];
+                const warnings = result?.enrollment_warnings || [];
+                if (enrolled.length) {
+                    showToast(`Approved — enrolled in: ${enrolled.join(', ')}`, 'success');
+                } else if (warnings.length) {
+                    showToast(`Approved, but course enrollment pending: ${warnings[0]}`, 'warning');
+                } else {
+                    showToast('Approved — student registered automatically.', 'success');
+                }
+                if (warnings.length > 1) {
+                    console.warn('Enrollment warnings:', warnings);
+                }
+            } else {
+                showToast(`Application ${decision}.`);
+            }
             await refreshDetail(selectedApp.id);
-            load();
+            await load({ silent: true });
         } catch (e) {
             alert(e.response?.data?.error || 'Failed to submit decision');
         } finally {
@@ -218,6 +238,10 @@ const AdmissionsReviewPage = () => {
     };
 
     if (loading) return <LoadingSpinner message="Loading applications..." />;
+
+    const sortedPreferences = [...(detail?.preferences || [])].sort(
+        (a, b) => (a.preference_order || 0) - (b.preference_order || 0)
+    );
 
     return (
         <div className="page-container fade-in">
@@ -272,7 +296,7 @@ const AdmissionsReviewPage = () => {
                         </thead>
                         <tbody>
                             {paginated.length === 0 ? (
-                                <EmptyRow colSpan={7} icon={<FileTextIcon size={20} />} title="No applications found" subtitle="Only applications with uploaded paid challan are shown." />
+                                <EmptyRow colSpan={7} icon={<FileTextIcon size={20} />} title="No applications found" subtitle="Applications appear after Finance confirms admission fee payment." />
                             ) : paginated.map((item, i) => (
                                 <tr key={item.id}>
                                     <td>{(page - 1) * pageSize + i + 1}</td>
@@ -299,19 +323,21 @@ const AdmissionsReviewPage = () => {
                 )}
             </div>
 
-            {selectedApp && (
+            <ModalPortal isOpen={!!selectedApp}>
                 <div className="modal-overlay" onClick={closeDetail}>
-                    <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '900px', width: '95%', maxHeight: '90vh', overflowY: 'auto' }}>
+                    <div className="glass-modal glass-modal-lg" onClick={e => e.stopPropagation()}>
                         <div className="modal-header">
-                            <h3>Application Review — {selectedApp.application_number}</h3>
-                            <button className="close-btn" onClick={closeDetail}><XIcon /></button>
+                            <h3>Application Review — {selectedApp?.application_number}</h3>
+                            <button className="close-btn" onClick={closeDetail} type="button"><XIcon /></button>
                         </div>
 
                         {detailLoading ? (
-                            <LoadingSpinner message="Loading details..." />
+                            <div className="modal-body modal-body-centered">
+                                <div className="loading-spinner">Loading details...</div>
+                            </div>
                         ) : detail ? (
-                            <div className="modal-body" style={{ padding: '20px' }}>
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+                            <div className="modal-body">
+                                <div className="review-modal-grid">
                                     <div>
                                         <h3 className="review-section-title">Application</h3>
                                         <DetailRow label="Status" value={detail.status} />
@@ -321,9 +347,6 @@ const AdmissionsReviewPage = () => {
                                         <DetailRow label="Challan Amount" value={detail.admission_challan_amount ? `Rs. ${detail.admission_challan_amount}` : '—'} />
                                         <DetailRow label="Challan Paid" value={detail.challan_paid ? 'Yes' : 'No'} />
                                         <DetailRow label="Submitted" value={formatDate(detail.submitted_at)} />
-                                        <DetailRow label="Preferences" value={
-                                            detail.preferences?.map(p => `${p.preference_order}. ${p.program_name}`).join(', ')
-                                        } />
                                     </div>
                                     <div>
                                         <h3 className="review-section-title">Applicant Profile</h3>
@@ -339,6 +362,55 @@ const AdmissionsReviewPage = () => {
                                         <DetailRow label="Guardian" value={detail.applicant?.guardian_name} />
                                     </div>
                                 </div>
+
+                                <h3 className="review-section-title-spaced">Program Preferences</h3>
+                                <div className="data-table-wrapper" style={{ marginBottom: '16px' }}>
+                                    <table className="data-table">
+                                        <thead>
+                                            <tr>
+                                                {!isRegistered && decision === 'approved' && <th>Final</th>}
+                                                <th>Order</th>
+                                                <th>Program</th>
+                                                <th>Department</th>
+                                                <th>Code</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {sortedPreferences.length === 0 ? (
+                                                <tr><td colSpan={isRegistered || decision !== 'approved' ? 4 : 5} className="empty-row">No preferences listed</td></tr>
+                                            ) : sortedPreferences.map((pref) => {
+                                                const prefProgramId = String(pref.program_id ?? pref.program ?? '');
+                                                const isSelected = prefProgramId === String(selectedProgramId);
+                                                return (
+                                                    <tr key={pref.id ?? `${prefProgramId}-${pref.preference_order}`} className={isSelected ? 'pref-row-selected' : undefined}>
+                                                        {!isRegistered && decision === 'approved' && (
+                                                            <td>
+                                                                <input
+                                                                    type="radio"
+                                                                    name="final-program"
+                                                                    checked={isSelected}
+                                                                    disabled={isRegistered}
+                                                                    onChange={() => {
+                                                                        setSelectedProgramId(prefProgramId);
+                                                                    }}
+                                                                />
+                                                            </td>
+                                                        )}
+                                                        <td>{pref.preference_order}{pref.preference_order === 1 ? 'st' : pref.preference_order === 2 ? 'nd' : pref.preference_order === 3 ? 'rd' : 'th'}</td>
+                                                        <td><strong>{pref.program_name}</strong></td>
+                                                        <td>{pref.department_name || '—'}</td>
+                                                        <td>{pref.program_code || '—'}</td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                {!isRegistered && decision === 'approved' && selectedProgramId && (
+                                    <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginBottom: '16px' }}>
+                                        Final program selected: <strong>{sortedPreferences.find(p => String(p.program_id ?? p.program) === String(selectedProgramId))?.program_name || detail.program_name}</strong>
+                                    </p>
+                                )}
 
                                 <h3 className="review-section-title-spaced">Academic Records</h3>
                                 <div className="data-table-wrapper">
@@ -416,17 +488,15 @@ const AdmissionsReviewPage = () => {
                                 <div className="admin-actions-panel">
                                     <h3 className="review-section-title">Admin Actions</h3>
 
-                                    {(detail.status === 'under_review' || detail.status === 'challan_pending') && (
-                                        <div style={{ marginBottom: '20px', padding: '16px', background: 'var(--bg-secondary)', borderRadius: '8px' }}>
-                                            <div className="workflow-step-label">Challan Review</div>
-                                            <div className="field-group" style={{ marginBottom: '12px' }}>
-                                                <label className="field-label">Challan Review Remarks</label>
-                                                <textarea className="field-input" rows={2} value={challanRemarks} onChange={e => setChallanRemarks(e.target.value)} placeholder="Optional remarks for challan review" />
-                                            </div>
-                                            <div style={{ display: 'flex', gap: '8px' }}>
-                                                <button className="btn-verify" onClick={() => handleChallanReview('accept')}>Accept Paid Challan</button>
-                                                <button className="action-btn danger" onClick={() => handleChallanReview('reject')}>Reject Challan</button>
-                                            </div>
+                                    {detail.status === 'challan_pending' && (
+                                        <div className="decision-banner" style={{ marginBottom: '16px' }}>
+                                            Awaiting fee payment at the finance office. Admin review starts after Finance marks the challan paid.
+                                        </div>
+                                    )}
+
+                                    {detail.challan_paid && detail.status === 'under_review' && (
+                                        <div className="decision-banner approved" style={{ marginBottom: '16px' }}>
+                                            Fee confirmed by Finance — application is ready for review.
                                         </div>
                                     )}
 
@@ -434,13 +504,51 @@ const AdmissionsReviewPage = () => {
                                         <div className={`decision-banner ${detail.status === 'registered' ? 'approved' : detail.status}`}>
                                             Decision recorded: <strong>{detail.status?.toUpperCase()}</strong>
                                             {detail.decision?.rejection_reason && ` — ${detail.decision.rejection_reason}`}
-                                            {detail.decision?.offered_section && ` — Offered Section: ${detail.decision.offered_section}`}
-                                            {isRegistered && ' — Student registered successfully'}
+                                            {isRegistered && (
+                                                <>
+                                                    {' — Student registered successfully'}
+                                                    {detail.program_name && (
+                                                        <> — Program: <strong>{detail.program_name}</strong></>
+                                                    )}
+                                                </>
+                                            )}
                                         </div>
                                     )}
 
-                                    <div className="workflow-step-label">Step 1 — Accept or Reject</div>
-                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '16px' }}>
+                                    <div className="workflow-step-label">Step 1 — Final Program &amp; Decision</div>
+                                    {!isRegistered && decision === 'approved' && sortedPreferences.length > 1 && (
+                                        <div className="field-group" style={{ marginBottom: '16px', maxWidth: '420px' }}>
+                                            <label className="field-label">
+                                                Assign to Program <span className="required">*</span>
+                                            </label>
+                                            <select
+                                                className="field-input field-select"
+                                                value={selectedProgramId}
+                                                onChange={e => setSelectedProgramId(e.target.value)}
+                                            >
+                                                <option value="">Choose one program from applicant preferences</option>
+                                                {sortedPreferences.map(pref => {
+                                                    const prefProgramId = String(pref.program_id ?? pref.program ?? '');
+                                                    return (
+                                                        <option key={prefProgramId} value={prefProgramId}>
+                                                            {pref.preference_order}. {pref.program_name} ({pref.program_code})
+                                                        </option>
+                                                    );
+                                                })}
+                                            </select>
+                                            <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '6px' }}>
+                                                The applicant listed {sortedPreferences.length} program preferences — select the program they are admitted to.
+                                            </p>
+                                        </div>
+                                    )}
+                                    {decision === 'approved' && !selectedProgramId && !isRegistered && (
+                                        <p style={{ color: 'var(--accent-warning)', fontSize: '0.875rem', marginBottom: '12px' }}>
+                                            {sortedPreferences.length > 1
+                                                ? 'Select a final program from the dropdown or preferences table before approving.'
+                                                : 'Select a final program from the preferences table above before approving.'}
+                                        </p>
+                                    )}
+                                    <div style={{ marginBottom: '16px', maxWidth: '320px' }}>
                                         <div className="field-group">
                                             <label className="field-label">Decision <span className="required">*</span></label>
                                             <select
@@ -454,27 +562,6 @@ const AdmissionsReviewPage = () => {
                                                 <option value="waitlist">Waitlist</option>
                                             </select>
                                         </div>
-
-                                        {decision === 'approved' && (
-                                            <div className="field-group">
-                                                <label className="field-label">Offered Section</label>
-                                                <select
-                                                    className="field-input field-select"
-                                                    value={offeredSection}
-                                                    onChange={e => setOfferedSection(e.target.value)}
-                                                    disabled={isRegistered}
-                                                >
-                                                    <option value="">Select Section (Default / Auto)</option>
-                                                    {batchSections.map(s => (
-                                                        <option key={s.batch_section_id} value={s.section_name}>
-                                                            {s.program_code} — Batch {s.batch_year} ({s.section_name})
-                                                        </option>
-                                                    ))}
-                                                    <option value="blue">Blue</option>
-                                                    <option value="grey">Grey</option>
-                                                </select>
-                                            </div>
-                                        )}
                                     </div>
 
                                     {decision === 'rejected' && (
@@ -504,13 +591,13 @@ const AdmissionsReviewPage = () => {
                                     </div>
 
                                     {!isRegistered && (
-                                        <button className="btn-save" onClick={handleDecision} disabled={submitting} style={{ marginBottom: '12px' }}>
+                                        <button type="button" className="btn-save" onClick={handleDecision} disabled={submitting} style={{ marginBottom: '12px' }}>
                                             {submitting ? 'Saving...' : hasDecision ? 'Update Decision' : 'Submit Decision'}
                                         </button>
                                     )}
 
                                     {detail.status === 'rejected' && (
-                                        <button className="action-btn danger" onClick={handleDeleteRejected}>
+                                        <button type="button" className="action-btn danger" onClick={handleDeleteRejected}>
                                             Delete Rejected Application
                                         </button>
                                     )}
@@ -525,7 +612,7 @@ const AdmissionsReviewPage = () => {
                         ) : null}
                     </div>
                 </div>
-            )}
+            </ModalPortal>
         </div>
     );
 };

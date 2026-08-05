@@ -201,7 +201,6 @@ class AdmissionDecision(models.Model):
         decision_date = models.DateField(auto_now_add=True)
         remarks = models.TextField(null=True, blank=True)
         registration_deadline = models.DateField(null=True, blank=True)
-        offered_section = models.CharField(max_length=20, null=True, blank=True)
         rejection_reason = models.TextField(null=True, blank=True)
         merit_score = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
         merit_position = models.IntegerField(null=True, blank=True)
@@ -216,6 +215,8 @@ class AdmissionLog(models.Model):
         ('submitted', 'Submitted'),
         ('reviewed', 'Reviewed'),
         ('documents_verified', 'Documents Verified'),
+        ('challan_accepted', 'Challan Accepted'),
+        ('challan_rejected', 'Challan Rejected'),
         ('approved', 'Approved'),
         ('rejected', 'Rejected'),
         ('waitlisted', 'Waitlisted'),

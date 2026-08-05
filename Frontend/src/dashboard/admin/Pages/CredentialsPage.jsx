@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { apiPost } from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
 import { listDepartments, listPrograms } from '../../../services/academicsService';
+import { listUnassignedProgramCourses } from '../../../services/facultyService';
 import { normalizeList } from '../../../services/api';
 import { PageHeader, useToast } from '../../shared/helpers';
 import { ShieldIcon, MailIcon, EyeIcon, EyeOffIcon } from '../../Icons';
@@ -13,6 +14,7 @@ const CredentialsPage = () => {
     const [showPassword, setShowPassword] = useState(false);
     const [departments, setDepartments] = useState([]);
     const [programs, setPrograms] = useState([]);
+    const [courses, setCourses] = useState([]);
 
     const [formData, setFormData] = useState({
         email: '',
@@ -20,6 +22,7 @@ const CredentialsPage = () => {
         user_type: 'teacher',
         department_id: '',
         program_id: '',
+        course_id: '',
         office_floor: '',
         office_hours: '',
         employment_type: 'permanent',
@@ -35,14 +38,21 @@ const CredentialsPage = () => {
         listPrograms(token, formData.department_id).then(d => setPrograms(normalizeList(d))).catch(console.error);
     }, [token, formData.department_id]);
 
+    useEffect(() => {
+        if (!token || !formData.program_id) { setCourses([]); return; }
+        listUnassignedProgramCourses(formData.program_id, token).then(setCourses).catch(console.error);
+    }, [token, formData.program_id]);
+
     const handleChange = (e) => {
         const { name, value } = e.target;
         setFormData(prev => {
             const next = { ...prev, [name]: value };
-            if (name === 'department_id') next.program_id = '';
+            if (name === 'department_id') { next.program_id = ''; next.course_id = ''; }
+            if (name === 'program_id') next.course_id = '';
             if (name === 'user_type' && value === 'admin') {
                 next.department_id = '';
                 next.program_id = '';
+                next.course_id = '';
                 next.office_floor = '';
                 next.office_hours = '';
                 next.employment_type = 'permanent';
@@ -57,8 +67,8 @@ const CredentialsPage = () => {
             alert('Email and Password are required.');
             return;
         }
-        if (formData.user_type === 'teacher' && (!formData.department_id || !formData.program_id)) {
-            alert('Department and Program are required for teachers.');
+        if (formData.user_type === 'teacher' && (!formData.department_id || !formData.program_id || !formData.course_id)) {
+            alert('Department, Program, and initial Course are required for teachers.');
             return;
         }
         setSubmitting(true);
@@ -76,11 +86,12 @@ const CredentialsPage = () => {
                 payload.office_floor = formData.office_floor;
                 payload.office_hours = formData.office_hours;
                 payload.employment_type = formData.employment_type;
+                payload.course_id = formData.course_id;
             }
             const res = await apiPost('/admin/create-credentials/', payload, token);
             showToast(res.message || 'Credentials created successfully!');
             setFormData({
-                email: '', password: '', user_type: 'teacher', department_id: '', program_id: '',
+                email: '', password: '', user_type: 'teacher', department_id: '', program_id: '', course_id: '',
                 office_floor: '', office_hours: '', employment_type: 'permanent',
             });
         } catch (error) {
@@ -102,7 +113,7 @@ const CredentialsPage = () => {
                         <h3 className="section-title">Account Credentials</h3>
                     </div>
                     <p style={{ color: 'var(--text-secondary)', marginBottom: '20px' }}>
-                        Create login credentials for teachers and admins. Teachers must be assigned a department and program.
+                        Create login credentials for teachers, finance officers, and admins. Teachers need department, program, and one initial course for that program.
                     </p>
 
                     <div className="field-group" style={{ marginBottom: '16px' }}>
@@ -135,6 +146,7 @@ const CredentialsPage = () => {
                         <label className="field-label">User Role <span className="required">*</span></label>
                         <select name="user_type" className="field-input field-select" value={formData.user_type} onChange={handleChange}>
                             <option value="teacher">Teacher</option>
+                            <option value="finance_officer">Finance Officer</option>
                             <option value="admin">Admin</option>
                         </select>
                     </div>
@@ -152,6 +164,17 @@ const CredentialsPage = () => {
                             <select name="program_id" className="field-input field-select" value={formData.program_id} onChange={handleChange} required disabled={!formData.department_id}>
                                 <option value="">Select program</option>
                                 {programs.map(p => <option key={p.program_id} value={p.program_id}>{p.program_name}</option>)}
+                            </select>
+                        </div>
+                        <div className="field-group" style={{ marginBottom: '16px' }}>
+                            <label className="field-label">Initial Course <span className="required">*</span></label>
+                            <select name="course_id" className="field-input field-select" value={formData.course_id} onChange={handleChange} required disabled={!formData.program_id}>
+                                <option value="">Select unassigned course</option>
+                                {courses.map(c => (
+                                    <option key={c.course_id} value={c.course_id}>
+                                        {c.course_code} — {c.course_name} (Sem {c.semester_number})
+                                    </option>
+                                ))}
                             </select>
                         </div>
                         <div className="field-group" style={{ marginBottom: '16px' }}>

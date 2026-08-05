@@ -1,3 +1,6 @@
+import re
+from datetime import date
+
 from rest_framework import serializers
 from academics.models import DegreeProgram
 from .models import (
@@ -18,27 +21,43 @@ class AcademicRecordSerializer(serializers.ModelSerializer):
         exclude = ['applicant', 'created_at']
 
     def validate_roll_number(self, value):
-        if value and not value.strip():
-            raise serializers.ValidationError('Roll number cannot be blank if provided.')
-        if value and len(value.strip()) < 3:
-            raise serializers.ValidationError('Roll number must be at least 3 characters.')
-        return value.strip() if value else value
+        if not value or not str(value).strip():
+            raise serializers.ValidationError('Roll number is required.')
+        cleaned = str(value).strip()
+        if not re.match(r'^[A-Za-z0-9-]{3,20}$', cleaned):
+            raise serializers.ValidationError(
+                'Roll number must be 3-20 characters (letters, numbers, hyphens only).'
+            )
+        return cleaned
 
     def validate(self, attrs):
+        current_year = date.today().year
         start_year = attrs.get('start_year')
         end_year = attrs.get('end_year')
+
+        if start_year is not None and (start_year < 1980 or start_year > current_year):
+            raise serializers.ValidationError({
+                'start_year': f'Start year must be between 1980 and {current_year}.',
+            })
+        if end_year is not None and (end_year < 1980 or end_year > current_year):
+            raise serializers.ValidationError({
+                'end_year': f'End year must be between 1980 and {current_year}.',
+            })
         if start_year and end_year and end_year <= start_year:
             raise serializers.ValidationError({'end_year': 'End year must be after start year.'})
 
         obtained = attrs.get('obtained')
         total = attrs.get('total')
-        if obtained is not None and total is not None:
-            if total <= 0:
-                raise serializers.ValidationError({'total': 'Total marks must be greater than zero.'})
-            if obtained < 0:
-                raise serializers.ValidationError({'obtained': 'Obtained marks cannot be negative.'})
-            if obtained > total:
-                raise serializers.ValidationError({'obtained': 'Obtained marks cannot exceed total marks.'})
+        if obtained is None:
+            raise serializers.ValidationError({'obtained': 'Obtained marks are required.'})
+        if total is None:
+            raise serializers.ValidationError({'total': 'Total marks are required.'})
+        if total <= 0:
+            raise serializers.ValidationError({'total': 'Total marks must be greater than zero.'})
+        if obtained <= 0:
+            raise serializers.ValidationError({'obtained': 'Obtained marks must be greater than zero.'})
+        if obtained > total:
+            raise serializers.ValidationError({'obtained': 'Obtained marks cannot exceed total marks.'})
 
         level = attrs.get('qualification_level', '')
         if level not in ('matric', 'inter'):
@@ -50,6 +69,8 @@ class AcademicRecordSerializer(serializers.ModelSerializer):
 class ProgramPreferenceSerializer(serializers.ModelSerializer):
     program_name = serializers.CharField(source='program.program_name', read_only=True)
     department_name = serializers.CharField(source='program.department.department_name', read_only=True)
+    program_id = serializers.IntegerField(source='program.program_id', read_only=True)
+    program_code = serializers.CharField(source='program.program_code', read_only=True)
 
     class Meta:
         model = ProgramPreference

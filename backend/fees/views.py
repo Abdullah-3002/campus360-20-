@@ -191,3 +191,178 @@ def generate_semester_challans(request):
     from accounts.audit import log_audit
     log_audit(request, 'generate_challans', 'semester', semester.semester_id, new_value={'created': created})
     return Response({'message': f'Generated {created} challans.', 'created': created, 'skipped': skipped})
+
+
+def _user_is_finance(user):
+    return user.user_type in ('finance_officer', 'admin') or user.is_superuser
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated, require_permission('fees.view_own_fees')])
+def download_my_challan(request, challan_id):
+    if request.user.user_type != 'student':
+        return Response({'error': 'Students only.'}, status=status.HTTP_403_FORBIDDEN)
+    try:
+        student = Student.objects.get(user=request.user)
+        challan = Challan.objects.select_related('semester', 'student__program', 'student__user').get(
+            challan_id=challan_id, student=student,
+        )
+    except (Student.DoesNotExist, Challan.DoesNotExist):
+        return Response({'error': 'Challan not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    from django.http import HttpResponse
+    from .challan_pdf import generate_semester_challan_pdf
+    pdf = generate_semester_challan_pdf(challan)
+    response = HttpResponse(pdf, content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="Semester-Challan-{challan.challan_number}.pdf"'
+    return response
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def finance_dashboard(request):
+    """Finance officer overview: new admissions + enrolled student fee status."""
+    if not _user_is_finance(request.user):
+        return Response({'error': 'Finance officer access only.'}, status=status.HTTP_403_FORBIDDEN)
+
+    from admissions.models import AdmissionApplication
+    new_admissions = AdmissionApplication.objects.filter(
+        status='challan_pending',
+    ).select_related('applicant__user', 'program').order_by('-created_at')
+
+    admissions_rows = [{
+        'application_id': app.id,
+        'application_number': app.application_number,
+        'applicant_name': app.applicant.user.username if app.applicant_id else '',
+        'program_name': app.program.program_name if app.program_id else '—',
+        'challan_number': app.admission_challan_number,
+        'challan_amount': str(app.admission_challan_amount or ''),
+        'challan_paid': app.challan_paid,
+        'status': app.status,
+    } for app in new_admissions]
+
+    semester_id = request.query_params.get('semester')
+    dept_id = request.query_params.get('department')
+    program_id = request.query_params.get('program')
+    sem_num = request.query_params.get('curriculum_semester')
+
+    students = Student.objects.filter(status='active').select_related(
+        'user', 'program', 'program__department',
+    )
+    if program_id:
+        students = students.filter(program__program_id=program_id)
+    if dept_id:
+        students = students.filter(program__department__department_id=dept_id)
+    if sem_num:
+        try:
+            students = students.filter(current_semester=int(sem_num))
+        except (TypeError, ValueError):
+            pass
+
+    enrolled_rows = []
+    paid_count = 0
+    unpaid_count = 0
+    for student in students.order_by('registration_number'):
+        challan_qs = Challan.objects.filter(student=student)
+        if semester_id:
+            challan_qs = challan_qs.filter(semester__semester_id=semester_id)
+        challan = challan_qs.order_by('-created_at').first()
+        fee_status = challan.status if challan else 'no_challan'
+        if fee_status == 'paid':
+            paid_count += 1
+        else:
+            unpaid_count += 1
+        enrolled_rows.append({
+            'student_id': student.student_id,
+            'registration_number': student.registration_number,
+            'student_name': student.user.username,
+            'program_name': student.program.program_name,
+            'department_name': student.program.department.department_name,
+            'current_semester': student.current_semester,
+            'challan_id': challan.challan_id if challan else None,
+            'challan_number': challan.challan_number if challan else '',
+            'fee_status': fee_status,
+            'total_amount': str(challan.total_amount) if challan else '',
+        })
+
+    return Response({
+        'new_admissions': admissions_rows,
+        'enrolled_students': enrolled_rows,
+        'summary': {
+            'pending_admissions': len(admissions_rows),
+            'enrolled_total': len(enrolled_rows),
+            'fees_paid': paid_count,
+            'fees_unpaid': unpaid_count,
+        },
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def mark_admission_challan_paid(request, application_id):
+    """Finance marks admission fee paid → notifies admin for review."""
+    if not _user_is_finance(request.user):
+        return Response({'error': 'Finance officer access only.'}, status=status.HTTP_403_FORBIDDEN)
+
+    from admissions.models import AdmissionApplication
+    from notifications.models import Notification, NotificationType
+    from accounts.models import User
+
+    try:
+        application = AdmissionApplication.objects.select_related('applicant__user', 'program').get(
+            id=application_id,
+        )
+    except AdmissionApplication.DoesNotExist:
+        return Response({'error': 'Application not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    if application.status != 'challan_pending':
+        return Response({'error': 'Application is not awaiting fee payment.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    paid = request.data.get('paid', True)
+    if paid:
+        application.challan_paid = True
+        application.status = 'under_review'
+        application.save(update_fields=['challan_paid', 'status'])
+        notif_type, _ = NotificationType.objects.get_or_create(
+            type_name='Admissions',
+            defaults={'description': 'Admission updates'},
+        )
+        for admin in User.objects.filter(user_type='admin', is_active=True):
+            Notification.objects.create(
+                notification_type=notif_type,
+                recipient=admin,
+                title='Admission fee received',
+                message=(
+                    f'Application {application.application_number} fee marked paid. '
+                    'Ready for admin review.'
+                ),
+                priority='high',
+            )
+        return Response({'message': 'Admission fee marked paid. Admin notified.'})
+
+    application.challan_paid = False
+    application.save(update_fields=['challan_paid'])
+    return Response({'message': 'Admission marked not paid.'})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def mark_student_challan_paid(request, challan_id):
+    """Finance marks a semester challan as paid."""
+    if not _user_is_finance(request.user):
+        return Response({'error': 'Finance officer access only.'}, status=status.HTTP_403_FORBIDDEN)
+
+    try:
+        challan = Challan.objects.select_related('student').get(challan_id=challan_id)
+    except Challan.DoesNotExist:
+        return Response({'error': 'Challan not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    paid = request.data.get('paid', True)
+    if paid:
+        challan.amount_paid = challan.total_amount
+        challan.status = 'paid'
+    else:
+        challan.amount_paid = 0
+        challan.status = 'pending'
+    challan.save(update_fields=['amount_paid', 'status'])
+    return Response({'message': f'Challan marked {"paid" if paid else "unpaid"}.'})

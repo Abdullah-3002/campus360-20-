@@ -25,13 +25,6 @@ export const clearFormDraft = (userId, formName) => {
 };
 
 export const mergeProfileDraft = (userId, serverProfile) => {
-    const draft = loadFormDraft(userId, 'profile');
-    if (!draft) return serverProfile;
-    return {
-        ...serverProfile,
-        ...draft,
-        residence: { ...serverProfile.residence, ...(draft.residence || {}) },
-        emergency: { ...serverProfile.emergency, ...(draft.emergency || {}) },
-        guardian: { ...serverProfile.guardian, ...(draft.guardian || {}) },
-    };
+    // Server is source of truth after login — drafts caused stale empty data to overwrite DB values.
+    return serverProfile;
 };

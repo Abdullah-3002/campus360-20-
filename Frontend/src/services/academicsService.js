@@ -30,3 +30,6 @@ export const listProgramCourses = (programId, token, semester = '') => {
 };
 export const addProgramCourse = (data, token) => apiPost(`${BASE}/program-courses/add/`, data, token);
 export const removeProgramCourse = (id, token) => apiDelete(`${BASE}/program-courses/${id}/`, token);
+
+export const getAcademicPolicy = (token) => apiGet(`${BASE}/policy/`, token);
+export const updateAcademicPolicy = (data, token) => apiPut(`${BASE}/policy/`, data, token);

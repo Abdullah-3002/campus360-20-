@@ -129,7 +129,7 @@ class RolePermissionsAPITests(TestCase):
 
         self.teacher_role = Role.objects.create(role_name='Teacher')
         for name in (
-            'examinations.view_examination', 'faculty.view_own_profile', 'sections.view_section',
+            'examinations.view_examination', 'faculty.view_own_profile', 'academics.view_offering',
             'attendance.mark_attendance', 'attendance.view_attendance',
         ):
             p, _ = Permission.objects.get_or_create(

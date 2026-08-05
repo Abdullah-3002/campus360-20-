@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import Designation, Faculty, EmployeeProfile
+from .models import Designation, Faculty, EmployeeProfile, FacultyCourseAssignment
 
 
 class DesignationSerializer(serializers.ModelSerializer):
@@ -45,3 +45,25 @@ class FacultyCreateSerializer(serializers.ModelSerializer):
             'qualification', 'specialization', 'joining_date',
             'employment_type', 'status',
         ]
+
+
+class FacultyCourseAssignmentSerializer(serializers.ModelSerializer):
+    faculty_name = serializers.CharField(source='faculty.user.username', read_only=True)
+    employee_code = serializers.CharField(source='faculty.employee_code', read_only=True)
+    program_name = serializers.CharField(source='program.program_name', read_only=True)
+    program_code = serializers.CharField(source='program.program_code', read_only=True)
+    course_code = serializers.CharField(source='course.course_code', read_only=True)
+    course_name = serializers.CharField(source='course.course_name', read_only=True)
+    department_name = serializers.CharField(
+        source='program.department.department_name', read_only=True,
+    )
+
+    class Meta:
+        model = FacultyCourseAssignment
+        fields = [
+            'assignment_id', 'faculty', 'faculty_name', 'employee_code',
+            'program', 'program_name', 'program_code', 'department_name',
+            'course', 'course_code', 'course_name',
+            'assigned_at', 'is_active',
+        ]
+        read_only_fields = ['assignment_id', 'assigned_at']

@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../../context/AuthContext';
-import { listStudents, getStudent } from '../../../services/studentsService';
+import { listStudents, getStudent, adminUpdateStudentProfile } from '../../../services/studentsService';
 import { listDepartments, listPrograms } from '../../../services/academicsService';
 import { normalizeList } from '../../../services/api';
 import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, getStatusBadgeClass, formatDate } from '../../shared/helpers';
+import ModalPortal from '../../shared/ModalPortal';
 import { UserIcon, XIcon } from '../../Icons';
 
 const ProfileField = ({ label, value }) => (
@@ -22,6 +23,8 @@ const StudentsListingPage = () => {
     const [loading, setLoading] = useState(true);
     const [detail, setDetail] = useState(null);
     const [detailLoading, setDetailLoading] = useState(false);
+    const [profileForm, setProfileForm] = useState({});
+    const [savingProfile, setSavingProfile] = useState(false);
 
     const buildParams = () => {
         const p = new URLSearchParams();
@@ -62,10 +65,32 @@ const StudentsListingPage = () => {
         try {
             const d = await getStudent(student.student_id, token);
             setDetail(d);
+            setProfileForm({
+                blood_group: d.profile?.blood_group || '',
+                guardian_phone: d.profile?.guardian_phone || '',
+                guardian_name: d.profile?.guardian_name || '',
+                residential_address: d.profile?.residential_address || '',
+                permanent_address: d.profile?.permanent_address || '',
+                profile_locked: d.profile?.profile_locked || false,
+            });
         } catch (e) {
             showToast('Failed to load student details', 'error');
         } finally {
             setDetailLoading(false);
+        }
+    };
+
+    const saveProfile = async () => {
+        if (!detail) return;
+        setSavingProfile(true);
+        try {
+            await adminUpdateStudentProfile(detail.student_id, profileForm, token);
+            showToast('Profile updated');
+            openDetail({ student_id: detail.student_id });
+        } catch (e) {
+            alert(e.response?.data?.error || 'Failed to update profile');
+        } finally {
+            setSavingProfile(false);
         }
     };
 
@@ -125,7 +150,7 @@ const StudentsListingPage = () => {
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
 
-            {(detail || detailLoading) && (
+            <ModalPortal isOpen={!!(detail || detailLoading)}>
                 <div className="modal-overlay" onClick={() => setDetail(null)}>
                     <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '780px', width: '95%', maxHeight: '90vh', overflowY: 'auto' }}>
                         <div className="modal-header">
@@ -159,14 +184,35 @@ const StudentsListingPage = () => {
 
                                     {profile && (<>
                                         <h4 style={{ marginBottom: '8px' }}>Student Profile</h4>
-                                        <div style={{ display: 'grid', gap: '6px', marginBottom: '16px' }}>
-                                            <ProfileField label="Blood Group" value={profile.blood_group} />
-                                            <ProfileField label="Medical Conditions" value={profile.medical_conditions} />
-                                            <ProfileField label="Disabilities" value={profile.disabilities} />
-                                            <ProfileField label="Guardian Phone" value={profile.guardian_phone} />
-                                            <ProfileField label="Guardian Occupation" value={profile.guardian_occupation} />
-                                            <ProfileField label="Residential Address" value={profile.residential_address} />
-                                            <ProfileField label="Permanent Address" value={profile.permanent_address} />
+                                        <div style={{ display: 'grid', gap: '10px', marginBottom: '16px' }}>
+                                            <label className="field-label">
+                                                <input type="checkbox" checked={!!profileForm.profile_locked}
+                                                    onChange={e => setProfileForm(p => ({ ...p, profile_locked: e.target.checked }))} />
+                                                {' '}Profile locked (student cannot edit)
+                                            </label>
+                                            <div className="field-group">
+                                                <label className="field-label">Blood Group</label>
+                                                <input className="field-input" value={profileForm.blood_group || ''}
+                                                    onChange={e => setProfileForm(p => ({ ...p, blood_group: e.target.value }))} />
+                                            </div>
+                                            <div className="field-group">
+                                                <label className="field-label">Guardian Name</label>
+                                                <input className="field-input" value={profileForm.guardian_name || ''}
+                                                    onChange={e => setProfileForm(p => ({ ...p, guardian_name: e.target.value }))} />
+                                            </div>
+                                            <div className="field-group">
+                                                <label className="field-label">Guardian Phone</label>
+                                                <input className="field-input" value={profileForm.guardian_phone || ''}
+                                                    onChange={e => setProfileForm(p => ({ ...p, guardian_phone: e.target.value }))} />
+                                            </div>
+                                            <div className="field-group">
+                                                <label className="field-label">Residential Address</label>
+                                                <textarea className="field-input" rows={2} value={profileForm.residential_address || ''}
+                                                    onChange={e => setProfileForm(p => ({ ...p, residential_address: e.target.value }))} />
+                                            </div>
+                                            <button type="button" className="btn-save" disabled={savingProfile} onClick={saveProfile}>
+                                                {savingProfile ? 'Saving...' : 'Save Profile'}
+                                            </button>
                                         </div>
                                     </>)}
 
@@ -204,7 +250,7 @@ const StudentsListingPage = () => {
                         </div>
                     </div>
                 </div>
-            )}
+            </ModalPortal>
         </div>
     );
 };

@@ -64,7 +64,7 @@ const TeacherDashboard = () => {
 
     const navItems = useMemo(() => [
         { id: 'home', label: 'Dashboard', icon: <LayoutDashboardIcon />, always: true },
-        { id: 'sections', label: 'My Sections', icon: <BookIcon size={20} />, permission: 'sections.view_section' },
+        { id: 'sections', label: 'My Courses', icon: <BookIcon size={20} />, permission: 'academics.view_offering' },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardIcon size={20} />, permission: 'attendance.mark_attendance' },
         { id: 'examinations', label: 'Examinations', icon: <FileTextIcon />, permission: 'examinations.view_examination' },
         { id: 'leaves', label: 'Leave Requests', icon: <ClipboardIcon size={20} />, always: true },
@@ -104,7 +104,7 @@ const TeacherDashboard = () => {
                 <Routes>
                     <Route index element={<TeacherDashboardHomePage onNavigate={onNavigate} />} />
                     <Route path="sections" element={
-                        <RequirePermission permission="sections.view_section">
+                        <RequirePermission permission="academics.view_offering">
                             <TeacherSectionsPage />
                         </RequirePermission>
                     } />

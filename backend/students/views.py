@@ -75,6 +75,29 @@ def get_student(request, student_id):
     return Response(payload)
 
 
+@api_view(['PUT', 'PATCH'])
+@permission_classes([IsAdmin])
+def admin_update_student_profile(request, student_id):
+    try:
+        student = Student.objects.get(student_id=student_id)
+        profile, _ = StudentProfile.objects.get_or_create(student=student)
+    except Student.DoesNotExist:
+        return Response({'error': 'Student not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    allowed = {
+        'blood_group', 'medical_conditions', 'disabilities', 'guardian_name',
+        'guardian_cnic', 'guardian_phone', 'guardian_occupation',
+        'residential_address', 'permanent_address',
+        'permanent_address_same_as_residential', 'profile_locked',
+    }
+    data = {k: v for k, v in request.data.items() if k in allowed}
+    serializer = StudentProfileSerializer(profile, data=data, partial=True)
+    if serializer.is_valid():
+        serializer.save()
+        return Response(serializer.data)
+    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def my_degree_progress(request):
@@ -114,6 +137,8 @@ def my_degree_progress(request):
         })
 
     pct = round((earned_credits / total_credits) * 100, 1) if total_credits else 0
+    from .degree_audit import run_degree_audit
+    audit = run_degree_audit(student)
     return Response({
         'registration_number': student.registration_number,
         'program': student.program.program_name,
@@ -124,6 +149,8 @@ def my_degree_progress(request):
         'earned_credit_hours': earned_credits,
         'degree_completion_percent': pct,
         'semester_breakdown': by_semester,
+        'graduation_eligible': audit['eligible'],
+        'graduation_issues': audit['issues'],
     })
 
 
@@ -159,6 +186,12 @@ def update_student_profile(request):
     except Student.DoesNotExist:
         return Response({'error': 'No student record found for this account.'}, status=status.HTTP_404_NOT_FOUND)
 
+    if profile.profile_locked:
+        return Response(
+            {'error': 'Your profile is locked. Contact the admin office to update details.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
     serializer = StudentProfileSerializer(profile, data=request.data, partial=True)
     if serializer.is_valid():
         serializer.save()
@@ -166,7 +199,7 @@ def update_student_profile(request):
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
-@api_view(['PATCH'])
+@api_view(['PATCH', 'PUT'])
 @permission_classes([IsAdmin])
 def update_student_status(request, student_id):
     try:
@@ -188,3 +221,340 @@ def update_student_status(request, student_id):
     student.save(update_fields=list(data.keys()))
 
     return Response(StudentSerializer(student).data)
+
+
+@api_view(['GET'])
+@permission_classes([IsAdmin])
+def academic_standing(request):
+    """Students with published results and academic standing flags."""
+    from examinations.models import Result
+
+    semester_id = request.query_params.get('semester_id')
+    standing_filter = request.query_params.get('standing')
+
+    if standing_filter == 'dismissal_review':
+        flagged = Student.objects.filter(
+            academic_review_required=True,
+        ).select_related('user', 'program')
+        if semester_id:
+            flagged = flagged.filter(
+                student_id__in=Result.objects.filter(
+                    semester_id=semester_id, is_published=True,
+                ).values_list('student_id', flat=True),
+            )
+        items = []
+        for student in flagged.order_by('registration_number'):
+            latest = Result.objects.filter(
+                student=student, is_published=True,
+            ).select_related('semester').order_by('-published_date').first()
+            items.append({
+                'student_id': student.student_id,
+                'registration_number': student.registration_number,
+                'student_name': student.user.username,
+                'program_name': student.program.program_name,
+                'current_semester': student.current_semester,
+                'semester_name': latest.semester.semester_name if latest else '—',
+                'semester_id': latest.semester_id if latest else None,
+                'sgpa': str(latest.sgpa) if latest else '—',
+                'cgpa': str(student.cgpa),
+                'result_status': latest.status if latest else '—',
+                'standing': 'dismissal_review',
+                'student_status': student.status,
+                'consecutive_probation_count': student.consecutive_probation_count,
+                'academic_review_required': student.academic_review_required,
+            })
+        return Response({'count': len(items), 'students': items})
+
+    results = Result.objects.filter(
+        is_published=True,
+    ).select_related('student', 'student__user', 'student__program', 'semester')
+
+    if semester_id:
+        results = results.filter(semester_id=semester_id)
+
+    items = []
+    for r in results.order_by('student__registration_number'):
+        student = r.student
+        if student.status == 'graduated':
+            standing = 'graduated'
+        elif student.academic_review_required:
+            standing = 'dismissal_review'
+        elif r.status == 'fail':
+            standing = 'held_back'
+        elif r.status == 'probation':
+            standing = 'probation'
+        else:
+            standing = 'promoted'
+
+        if standing_filter and standing != standing_filter:
+            continue
+
+        items.append({
+            'student_id': student.student_id,
+            'registration_number': student.registration_number,
+            'student_name': student.user.username,
+            'program_name': student.program.program_name,
+            'current_semester': student.current_semester,
+            'semester_name': r.semester.semester_name,
+            'semester_id': r.semester_id,
+            'sgpa': str(r.sgpa),
+            'cgpa': str(r.cgpa),
+            'result_status': r.status,
+            'standing': standing,
+            'student_status': student.status,
+            'consecutive_probation_count': student.consecutive_probation_count,
+            'academic_review_required': student.academic_review_required,
+        })
+
+    return Response({'count': len(items), 'students': items})
+
+
+@api_view(['POST'])
+@permission_classes([IsAdmin])
+def manual_promote_student(request, student_id):
+    """Admin override: promote student after reviewing a held-back case."""
+    from academics.models import Semester
+    from examinations.models import Result
+    from enrollments.promotion import promote_student_after_published_result
+
+    try:
+        student = Student.objects.select_related('user', 'program').get(student_id=student_id)
+    except Student.DoesNotExist:
+        return Response({'error': 'Student not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    semester_id = request.data.get('semester_id')
+    if semester_id:
+        try:
+            semester = Semester.objects.get(semester_id=semester_id)
+        except Semester.DoesNotExist:
+            return Response({'error': 'Semester not found.'}, status=status.HTTP_404_NOT_FOUND)
+    else:
+        latest = Result.objects.filter(
+            student=student, is_published=True,
+        ).select_related('semester').order_by('-published_date').first()
+        if not latest:
+            return Response({'error': 'No published result found.'}, status=status.HTTP_400_BAD_REQUEST)
+        semester = latest.semester
+
+    fail_result = Result.objects.filter(student=student, semester=semester, status='fail').first()
+    if fail_result:
+        fail_result.status = 'probation'
+        fail_result.save(update_fields=['status'])
+
+    promo = promote_student_after_published_result(student, semester, performed_by=request.user)
+    student.refresh_from_db()
+    return Response({
+        'message': 'Promotion processed.',
+        'promotion': promo,
+        'student': StudentSerializer(student).data,
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAdmin])
+def repeat_semester(request, student_id):
+    """Re-enroll student in their current curriculum semester (repeat year/term)."""
+    from academics.models import Semester
+    from enrollments.promotion import enroll_student_for_semester
+
+    try:
+        student = Student.objects.select_related('user', 'program').get(student_id=student_id)
+    except Student.DoesNotExist:
+        return Response({'error': 'Student not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    semester = Semester.objects.filter(is_current=True).first()
+    if not semester:
+        return Response({'error': 'No current academic semester configured.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    enroll_stats = enroll_student_for_semester(student, semester, performed_by=request.user)
+    return Response({
+        'message': f'Student re-enrolled for curriculum semester {student.current_semester}.',
+        **enroll_stats,
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAdmin])
+def confirm_dismissal(request, student_id):
+    """Confirm academic dismissal after consecutive probation review."""
+    try:
+        student = Student.objects.get(student_id=student_id)
+    except Student.DoesNotExist:
+        return Response({'error': 'Student not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    if not student.academic_review_required:
+        return Response(
+            {'error': 'Student is not flagged for dismissal review.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    student.status = 'expelled'
+    student.academic_review_required = False
+    student.save(update_fields=['status', 'academic_review_required'])
+    return Response({
+        'message': 'Student dismissed (expelled).',
+        'student': StudentSerializer(student).data,
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAdmin])
+def clear_dismissal_review(request, student_id):
+    """Allow student to continue — clear dismissal review flag."""
+    try:
+        student = Student.objects.get(student_id=student_id)
+    except Student.DoesNotExist:
+        return Response({'error': 'Student not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    student.academic_review_required = False
+    student.consecutive_probation_count = 0
+    student.save(update_fields=['academic_review_required', 'consecutive_probation_count'])
+    return Response({
+        'message': 'Dismissal review cleared. Student may continue.',
+        'student': StudentSerializer(student).data,
+    })
+
+
+@api_view(['GET'])
+@permission_classes([IsAdmin])
+def list_graduation_candidates(request):
+    """Students near or at program completion who may be ready to graduate."""
+    from .degree_audit import run_degree_audit
+
+    students = Student.objects.filter(
+        status='active',
+    ).select_related('user', 'program')
+
+    candidates = []
+    for student in students.order_by('registration_number'):
+        audit = run_degree_audit(student)
+        if not (audit['curriculum_complete'] or audit['at_final_semester']):
+            continue
+        if audit['eligible']:
+            bucket = 'ready'
+        elif audit['curriculum_complete']:
+            bucket = 'blocked'
+        else:
+            bucket = 'in_progress'
+        candidates.append({
+            'student_id': student.student_id,
+            'registration_number': student.registration_number,
+            'student_name': student.user.username,
+            'program_name': student.program.program_name,
+            'current_semester': student.current_semester,
+            'cgpa': str(student.cgpa),
+            'degree_completion_percent': audit['degree_completion_percent'],
+            'eligible': audit['eligible'],
+            'bucket': bucket,
+            'issue_count': len(audit['issues']),
+            'issues': audit['issues'][:3],
+        })
+
+    return Response({
+        'count': len(candidates),
+        'ready_count': sum(1 for c in candidates if c['bucket'] == 'ready'),
+        'candidates': candidates,
+    })
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def degree_audit_view(request, student_id=None):
+    """Full degree audit — admin by student_id, student uses own profile."""
+    from .degree_audit import run_degree_audit
+
+    if student_id is not None:
+        if request.user.user_type != 'admin':
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
+        try:
+            student = Student.objects.select_related('user', 'program').get(student_id=student_id)
+        except Student.DoesNotExist:
+            return Response({'error': 'Student not found.'}, status=status.HTTP_404_NOT_FOUND)
+    else:
+        if request.user.user_type != 'student':
+            return Response({'error': 'Only students can access this endpoint.'}, status=status.HTTP_403_FORBIDDEN)
+        try:
+            student = Student.objects.select_related('user', 'program').get(user=request.user)
+        except Student.DoesNotExist:
+            return Response({'error': 'No student record found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    audit = run_degree_audit(student)
+    return Response({
+        'student_id': student.student_id,
+        'registration_number': student.registration_number,
+        'student_name': student.user.username,
+        'program_name': student.program.program_name,
+        'status': student.status,
+        **audit,
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAdmin])
+def confirm_graduation(request, student_id):
+    """Admin confirms graduation after degree audit passes."""
+    from django.utils import timezone
+    from notifications.models import Notification, NotificationType
+    from .degree_audit import run_degree_audit, build_transcript
+
+    try:
+        student = Student.objects.select_related('user', 'program').get(student_id=student_id)
+    except Student.DoesNotExist:
+        return Response({'error': 'Student not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    if student.status == 'graduated':
+        return Response({'error': 'Student is already graduated.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    audit = run_degree_audit(student)
+    if not audit['eligible']:
+        return Response(
+            {'error': 'Degree audit failed.', 'audit': audit},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    student.status = 'graduated'
+    student.graduation_date = timezone.now().date()
+    student.save(update_fields=['status', 'graduation_date'])
+
+    notif_type, _ = NotificationType.objects.get_or_create(
+        type_name='Academic',
+        defaults={'description': 'Academic updates'},
+    )
+    Notification.objects.create(
+        notification_type=notif_type,
+        recipient=student.user,
+        title='Congratulations — Graduated!',
+        message=(
+            f'You have officially graduated from {student.program.program_name}. '
+            f'Your transcript is now available as an official document.'
+        ),
+        priority='high',
+    )
+
+    return Response({
+        'message': 'Graduation confirmed.',
+        'student': StudentSerializer(student).data,
+        'transcript': build_transcript(student),
+    })
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def transcript_view(request, student_id=None):
+    """Transcript — admin by student_id; student views own."""
+    from .degree_audit import build_transcript
+
+    if student_id is not None:
+        if request.user.user_type != 'admin':
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
+        try:
+            student = Student.objects.select_related('user', 'program').get(student_id=student_id)
+        except Student.DoesNotExist:
+            return Response({'error': 'Student not found.'}, status=status.HTTP_404_NOT_FOUND)
+    else:
+        try:
+            student = Student.objects.select_related('user', 'program').get(user=request.user)
+        except Student.DoesNotExist:
+            return Response({'error': 'No student record found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    return Response(build_transcript(student))

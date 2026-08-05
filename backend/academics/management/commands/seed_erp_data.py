@@ -1,6 +1,9 @@
 """
-Seed ERP demo data: semester, courses, sections, faculty, fee structures,
-complaint categories, and notification types.
+Seed ERP reference data: semester, courses, curriculum links, fee structures,
+exam types, grade scale, and notification types.
+
+Does NOT create demo teachers, students, or course offerings — create those via
+Admin → Credentials after seeding.
 
 Run after migrations and seed_admission_programs:
   python manage.py seed_admission_programs
@@ -14,8 +17,7 @@ from django.utils import timezone
 from accounts.models import User
 from academics.models import Department, DegreeProgram, Semester, Course, ProgramCourse
 from academics.admission_programs import ADMISSION_DEPARTMENTS
-from faculty.models import Designation, Faculty
-from sections.models import Section, BatchSection
+from faculty.models import Designation
 from complaints.models import ComplaintCategory
 from fees.models import FeeStructure
 from notifications.models import NotificationType
@@ -64,14 +66,12 @@ NOTIFICATION_TYPES = [
     ('General', 'General campus notifications'),
 ]
 
-BATCH_SECTIONS = ['Blue', 'Grey']
-
-from academics.curriculum_cs_programs import PROGRAM_CURRICULA, DEPARTMENT_CODE
+from academics.curriculum_cs_programs import PROGRAM_CURRICULA, DEPARTMENT_CODE, resolve_elective_course
 from academics.prerequisite_sync import sync_all_prerequisites, sync_program_prerequisites
 
 
 class Command(BaseCommand):
-    help = 'Seed ERP data: semester, courses, sections, faculty, fees, complaints'
+    help = 'Seed ERP reference data (no demo teachers or students)'
 
     def _ensure_course(self, department, course_data):
         course, created = Course.objects.update_or_create(
@@ -88,20 +88,24 @@ class Command(BaseCommand):
         )
         return course, created
 
-    def _ensure_section(self, course, semester, faculty):
-        section, created = Section.objects.update_or_create(
-            course=course,
-            semester=semester,
-            section_name='A',
-            defaults={
-                'faculty': faculty,
-                'section_type': 'theory',
-                'max_capacity': 40,
-                'enrolled_count': 0,
-                'is_active': True,
-            },
-        )
-        return section, created
+    def _prune_stale_program_courses(self, program, program_code):
+        """Remove ProgramCourse rows not in canonical PROGRAM_CURRICULA."""
+        from academics.models import ProgramCourse
+
+        expected = set()
+        for sem_num, course_list in PROGRAM_CURRICULA.get(program_code, {}).items():
+            for course_data in course_list:
+                course_data = resolve_elective_course(program_code, course_data)
+                expected.add((sem_num, course_data['course_code']))
+
+        stale = []
+        for pc in ProgramCourse.objects.filter(program=program).select_related('course'):
+            key = (pc.semester_number, pc.course.course_code)
+            if key not in expected:
+                stale.append(pc.program_course_id)
+
+        if stale:
+            ProgramCourse.objects.filter(program_course_id__in=stale).delete()
 
     def handle(self, *args, **options):
         today = timezone.now().date()
@@ -126,13 +130,9 @@ class Command(BaseCommand):
 
         from examinations.models import ExamType
         DEFAULT_EXAM_TYPES = [
-            ('Assignment 1', 5, 'pre_mid'),
-            ('Assignment 2', 5, 'pre_mid'),
-            ('Quiz 1', 5, 'pre_mid'),
+            ('Continuous Assessment', 30, 'pre_mid'),
             ('Mid Term', 30, 'mid_term'),
-            ('Assignment 3', 5, 'post_mid'),
-            ('Quiz 2', 5, 'post_mid'),
-            ('Final Term', 45, 'final'),
+            ('Final Term', 40, 'final'),
         ]
         for type_name, weight, period in DEFAULT_EXAM_TYPES:
             ExamType.objects.update_or_create(
@@ -140,7 +140,36 @@ class Command(BaseCommand):
                 defaults={'weightage_percentage': weight, 'marks_period': period},
             )
 
-        designation, _ = Designation.objects.get_or_create(
+        from examinations.models import Grade
+        from decimal import Decimal
+        GRADE_SCALE = [
+            ('A+', Decimal('90'), Decimal('100'), Decimal('4.00'), 'pass', 'Outstanding'),
+            ('A', Decimal('85'), Decimal('89.99'), Decimal('4.00'), 'pass', 'Excellent'),
+            ('A-', Decimal('80'), Decimal('84.99'), Decimal('3.70'), 'pass', 'Very Good'),
+            ('B+', Decimal('75'), Decimal('79.99'), Decimal('3.30'), 'pass', 'Good'),
+            ('B', Decimal('70'), Decimal('74.99'), Decimal('3.00'), 'pass', 'Above Average'),
+            ('B-', Decimal('65'), Decimal('69.99'), Decimal('2.70'), 'pass', 'Average'),
+            ('C+', Decimal('60'), Decimal('64.99'), Decimal('2.30'), 'pass', 'Satisfactory'),
+            ('C', Decimal('55'), Decimal('59.99'), Decimal('2.00'), 'pass', 'Pass'),
+            ('C-', Decimal('50'), Decimal('54.99'), Decimal('1.70'), 'pass', 'Minimum Pass'),
+            ('F', Decimal('0'), Decimal('49.99'), Decimal('0.00'), 'fail', 'Fail'),
+        ]
+        for letter, min_pct, max_pct, points, status, desc in GRADE_SCALE:
+            Grade.objects.update_or_create(
+                grade_letter=letter,
+                defaults={
+                    'min_percentage': min_pct,
+                    'max_percentage': max_pct,
+                    'grade_points': points,
+                    'status': status,
+                    'description': desc,
+                },
+            )
+
+        from academics.models import AcademicPolicy
+        AcademicPolicy.objects.get_or_create(pk=1)
+
+        Designation.objects.get_or_create(
             designation_title='Assistant Professor',
             defaults={'designation_level': 3, 'job_description': 'Faculty member'},
         )
@@ -150,44 +179,26 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING('Run seed_admission_programs first.'))
             return
 
-        teacher, teacher_created = User.objects.get_or_create(
-            email='teacher@campus360.edu',
+        finance_user, finance_created = User.objects.get_or_create(
+            email='finance@campus360.edu',
             defaults={
-                'username': 'demo.teacher',
-                'user_type': 'teacher',
+                'username': 'demo.finance',
+                'user_type': 'finance_officer',
                 'is_active': True,
             },
         )
-        if teacher_created:
-            teacher.set_password('Teacher@123')
-            teacher.save()
-
-        faculty, _ = Faculty.objects.get_or_create(
-            user=teacher,
-            defaults={
-                'department': fcit_dept,
-                'designation': designation,
-                'employee_code': 'FAC-001',
-                'qualification': 'PhD Computer Science',
-                'specialization': 'Software Engineering',
-                'joining_date': today - timedelta(days=365),
-                'employment_type': 'permanent',
-                'status': 'active',
-            },
-        )
+        if finance_created:
+            finance_user.set_password('Finance@123')
+            finance_user.save()
 
         courses_created = 0
         program_links = 0
-        sections_created = 0
 
         uni_courses = []
         for course_data in UNIVERSITY_COURSES:
             course, created = self._ensure_course(fcit_dept, course_data)
             if created:
                 courses_created += 1
-            _, sec_created = self._ensure_section(course, semester, faculty)
-            if sec_created:
-                sections_created += 1
             uni_courses.append(course)
 
         for dept_data in ADMISSION_DEPARTMENTS:
@@ -201,13 +212,25 @@ class Command(BaseCommand):
                 course, created = self._ensure_course(department, course_data)
                 if created:
                     courses_created += 1
-                _, sec_created = self._ensure_section(course, semester, faculty)
-                if sec_created:
-                    sections_created += 1
                 dept_course_objs.append(course)
 
             programs = DegreeProgram.objects.filter(department=department, is_active=True)
+            curriculum_program_codes = set(PROGRAM_CURRICULA.keys())
             for program in programs:
+                if department.department_code == DEPARTMENT_CODE and program.program_code in curriculum_program_codes:
+                    # FCIT computing programs use PROGRAM_CURRICULA only (see below).
+                    if not program.fee_per_semester:
+                        program.fee_per_semester = 75000
+                        program.save(update_fields=['fee_per_semester'])
+                    FeeStructure.objects.update_or_create(
+                        program=program,
+                        semester_number=1,
+                        fee_type='semester_fee',
+                        effective_from=today,
+                        defaults={'amount': program.fee_per_semester or 75000},
+                    )
+                    continue
+
                 if not program.fee_per_semester:
                     program.fee_per_semester = 75000
                     program.save(update_fields=['fee_per_semester'])
@@ -242,18 +265,6 @@ class Command(BaseCommand):
                 defaults={'description': desc},
             )
 
-        batch_sections_created = 0
-        all_programs = DegreeProgram.objects.filter(is_active=True)
-        for program in all_programs:
-            for section_name in BATCH_SECTIONS:
-                _, created = BatchSection.objects.update_or_create(
-                    section_name=section_name,
-                    batch_year=year,
-                    program=program,
-                )
-                if created:
-                    batch_sections_created += 1
-
         cs_links = 0
         fcit = Department.objects.filter(department_code=DEPARTMENT_CODE).first()
         if fcit:
@@ -263,6 +274,7 @@ class Command(BaseCommand):
                     continue
                 for sem_num, course_list in semesters.items():
                     for course_data in course_list:
+                        course_data = resolve_elective_course(program_code, course_data)
                         course, _ = self._ensure_course(fcit, course_data)
                         _, linked = ProgramCourse.objects.update_or_create(
                             program=program,
@@ -272,13 +284,11 @@ class Command(BaseCommand):
                         )
                         if linked:
                             cs_links += 1
-                        if sem_num == 1:
-                            self._ensure_section(course, semester, faculty)
+                    self._prune_stale_program_courses(program, program_code)
 
         self.stdout.write(self.style.SUCCESS(
             f'ERP seed complete: semester={semester.semester_name}, '
             f'courses={courses_created}, program_course_links={program_links}, '
-            f'sections={sections_created}, faculty={faculty.employee_code}, '
-            f'batch_sections={batch_sections_created}, cs_course_links={cs_links}, '
+            f'cs_course_links={cs_links}, '
             f'prerequisites={sync_all_prerequisites()}, program_prerequisites={sync_program_prerequisites()}'
         ))

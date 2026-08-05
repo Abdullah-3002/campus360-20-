@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../../context/AuthContext';
-import { myEnrollments } from '../../../services/enrollmentsService';
+import { myEnrollments, getMyFailedCourses, submitRepeatRequests } from '../../../services/enrollmentsService';
 import { myFinalGrades, myResults } from '../../../services/examinationsService';
 import { myAttendanceSummary, submitLeave, myLeaves, deleteLeave } from '../../../services/attendanceService';
-import { myChallans } from '../../../services/feesService';
+import { myChallans, downloadMyChallan } from '../../../services/feesService';
+import { getMyStudentProfile, updateMyStudentProfile } from '../../../services/studentsService';
 import { myComplaints, submitComplaint, listCategories, deleteComplaint, getComplaint, submitFeedback } from '../../../services/complaintsService';
 import { listNotifications, markNotificationRead, listAnnouncements } from '../../../services/notificationsService';
 import { normalizeList } from '../../../services/api';
@@ -12,9 +13,14 @@ import { PlusIcon, BookIcon, FileIcon, BellIcon, XIcon, TrashIcon } from '../../
 
 export const MyEnrollmentsPage = () => {
     const { token } = useAuth();
+    const { showToast, Toast } = useToast();
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
-    useEffect(() => {
+    const [failedData, setFailedData] = useState({ failed_courses: [], pending_requests: [] });
+    const [selectedRepeats, setSelectedRepeats] = useState([]);
+    const [submitting, setSubmitting] = useState(false);
+
+    const load = () => {
         if (!token) return;
         myEnrollments(token).then(d => {
             const enrollments = normalizeList(d);
@@ -26,23 +32,73 @@ export const MyEnrollmentsPage = () => {
             );
             setItems(flat);
         }).catch(console.error).finally(() => setLoading(false));
-    }, [token]);
+        getMyFailedCourses(token).then(setFailedData).catch(() => {});
+    };
+
+    useEffect(() => { load(); }, [token]);
+
+    const toggleRepeat = (courseId) => {
+        setSelectedRepeats(prev =>
+            prev.includes(courseId) ? prev.filter(id => id !== courseId) : [...prev, courseId]
+        );
+    };
+
+    const handleRepeatSubmit = async () => {
+        if (!selectedRepeats.length) return;
+        setSubmitting(true);
+        try {
+            const res = await submitRepeatRequests(selectedRepeats, token);
+            showToast(res.message || 'Repeat request submitted.');
+            setSelectedRepeats([]);
+            load();
+        } catch (err) {
+            alert(err.response?.data?.error || 'Request failed');
+        } finally {
+            setSubmitting(false);
+        }
+    };
     const { search, setSearch, page, setPage, paginated, filtered, totalPages, pageSize } = useTableFilter(items, ['course_code', 'course_name']);
     if (loading) return <LoadingSpinner />;
     return (
         <div className="page-container fade-in">
+            {Toast}
             <PageHeader breadcrumb="DASHBOARD > ENROLLMENTS" title="My Enrollments" />
             <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
-                Courses are assigned automatically when you are admitted and after each semester result is published. You do not register courses manually.
+                Next-semester courses appear here automatically. Repeat courses only appear after admin approves your request.
             </p>
+
+            {(failedData.failed_courses?.length > 0 || failedData.pending_requests?.length > 0) && (
+                <div className="form-card" style={{ marginBottom: 16 }}>
+                    <h3 className="section-title">Repeat Failed Courses</h3>
+                    <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
+                        Select failed courses to request (max {failedData.max_repeat_credit_hours || 21} CH). Pending requests are not shown in enrollments until approved.
+                    </p>
+                    {failedData.failed_courses?.map(c => (
+                        <label key={c.course_id} style={{ display: 'block', marginBottom: 8 }}>
+                            <input type="checkbox" checked={selectedRepeats.includes(c.course_id)}
+                                onChange={() => toggleRepeat(c.course_id)} />{' '}
+                            {c.course_code} — {c.course_name} ({c.credit_hours} CH)
+                        </label>
+                    ))}
+                    {failedData.pending_requests?.length > 0 && (
+                        <p style={{ marginTop: 8 }}>Pending: {failedData.pending_requests.map(r => `${r.course_code} (${r.status})`).join(', ')}</p>
+                    )}
+                    {failedData.failed_courses?.length > 0 && (
+                        <button type="button" className="btn-save" disabled={submitting || !selectedRepeats.length}
+                            onClick={handleRepeatSubmit} style={{ marginTop: 12 }}>
+                            {submitting ? 'Submitting...' : 'Request Repeat'}
+                        </button>
+                    )}
+                </div>
+            )}
             <div className="form-card">
                 <div className="table-toolbar"><div className="table-search search-bar" style={{ maxWidth: 360 }}><input className="search-input" placeholder="Search..." value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} /></div></div>
                 <div className="data-table-wrapper">
                     <table className="data-table">
-                        <thead><tr><th>Sr#</th><th>Course</th><th>Title</th><th>Section</th><th>Semester</th><th>Status</th></tr></thead>
+                        <thead><tr><th>Sr#</th><th>Course</th><th>Title</th><th>Teacher</th><th>Semester</th><th>Status</th></tr></thead>
                         <tbody>
                             {paginated.length === 0 ? <EmptyRow colSpan={6} icon={<BookIcon size={20} />} title="No enrollments" /> : paginated.map((item, i) => (
-                                <tr key={item.registration_id || i}><td>{(page-1)*pageSize+i+1}</td><td>{item.course_code || '—'}</td><td>{item.course_name || '—'}</td><td>{item.section_name || '—'}</td><td>{item.semester_name || '—'}</td><td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || 'ENROLLED'}</span></td></tr>
+                                <tr key={item.registration_id || i}><td>{(page-1)*pageSize+i+1}</td><td>{item.course_code || '—'}</td><td>{item.course_name || '—'}</td><td>{item.faculty_name || '—'}</td><td>{item.semester_name || '—'}</td><td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || 'ENROLLED'}</span></td></tr>
                             ))}
                         </tbody>
                     </table>
@@ -187,27 +243,177 @@ export const MyFeesPage = () => {
     const { token } = useAuth();
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [downloading, setDownloading] = useState(null);
+
     useEffect(() => {
         if (!token) return;
         myChallans(token).then(d => setItems(normalizeList(d))).catch(console.error).finally(() => setLoading(false));
     }, [token]);
+
+    const handleDownload = async (challanId, challanNumber) => {
+        setDownloading(challanId);
+        try {
+            const res = await downloadMyChallan(challanId, token);
+            const blob = new Blob([res.data], { type: 'application/pdf' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Semester-Challan-${challanNumber || challanId}.pdf`;
+            a.click();
+            URL.revokeObjectURL(url);
+        } catch (e) {
+            alert('Failed to download challan PDF');
+        } finally {
+            setDownloading(null);
+        }
+    };
+
     const { paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['fee_type']);
     if (loading) return <LoadingSpinner />;
     return (
         <div className="page-container fade-in">
             <PageHeader breadcrumb="DASHBOARD > FEES" title="My Fee Challans" />
+            <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
+                Download your semester challan and pay at the university finance office. Finance will confirm payment — no upload needed.
+            </p>
             <div className="form-card">
                 <div className="data-table-wrapper">
                     <table className="data-table">
-                        <thead><tr><th>Sr#</th><th>Fee Type</th><th>Amount</th><th>Due Date</th><th>Status</th></tr></thead>
+                        <thead><tr><th>Sr#</th><th>Semester</th><th>Amount</th><th>Due Date</th><th>Status</th><th>Action</th></tr></thead>
                         <tbody>
-                            {paginated.length === 0 ? <EmptyRow colSpan={5} icon={<FileIcon />} title="No challans" /> : paginated.map((item, i) => (
-                                <tr key={i}><td>{(page-1)*pageSize+i+1}</td><td>{item.semester_name || 'Semester Fee'}</td><td>{item.amount ?? item.total_amount ?? '—'}</td><td>{formatDate(item.due_date)}</td><td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || 'PENDING'}</span></td></tr>
+                            {paginated.length === 0 ? <EmptyRow colSpan={6} icon={<FileIcon />} title="No challans" /> : paginated.map((item, i) => (
+                                <tr key={item.challan_id || i}>
+                                    <td>{(page-1)*pageSize+i+1}</td>
+                                    <td>{item.semester_name || 'Semester Fee'}</td>
+                                    <td>{item.total_amount ?? item.amount ?? '—'}</td>
+                                    <td>{formatDate(item.due_date)}</td>
+                                    <td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || 'PENDING'}</span></td>
+                                    <td>
+                                        <button type="button" className="btn-secondary small" disabled={downloading === item.challan_id}
+                                            onClick={() => handleDownload(item.challan_id, item.challan_number)}>
+                                            {downloading === item.challan_id ? '...' : 'Download PDF'}
+                                        </button>
+                                    </td>
+                                </tr>
                             ))}
                         </tbody>
                     </table>
                 </div>
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
+            </div>
+        </div>
+    );
+};
+
+export const MyProfilePage = () => {
+    const { token } = useAuth();
+    const { showToast, Toast } = useToast();
+    const [loading, setLoading] = useState(true);
+    const [profileLocked, setProfileLocked] = useState(false);
+    const [registrationNumber, setRegistrationNumber] = useState('');
+    const [programName, setProgramName] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+    const [profileForm, setProfileForm] = useState({
+        blood_group: 'A+',
+        medical_conditions: '',
+        disabilities: '',
+        guardian_phone: '',
+        guardian_occupation: '',
+        residential_address: '',
+    });
+
+    useEffect(() => {
+        if (!token) return;
+        getMyStudentProfile(token).then(d => {
+            const prof = d.profile || {};
+            setRegistrationNumber(d.registration_number || '');
+            setProgramName(d.program_name || '');
+            setProfileLocked(!!prof.profile_locked);
+            setProfileForm({
+                blood_group: prof.blood_group || 'A+',
+                medical_conditions: prof.medical_conditions || '',
+                disabilities: prof.disabilities || '',
+                guardian_phone: prof.guardian_phone || '',
+                guardian_occupation: prof.guardian_occupation || '',
+                residential_address: prof.residential_address || prof.permanent_address || '',
+            });
+        }).catch(console.error).finally(() => setLoading(false));
+    }, [token]);
+
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+        if (profileLocked) return;
+        if (!profileForm.blood_group || !profileForm.guardian_phone || !profileForm.guardian_occupation || !profileForm.residential_address) {
+            alert('Please fill in all required fields.');
+            return;
+        }
+        setSubmitting(true);
+        try {
+            await updateMyStudentProfile(profileForm, token);
+            showToast('Profile updated');
+        } catch (err) {
+            alert(err.response?.data?.error || 'Failed to update profile');
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    if (loading) return <LoadingSpinner />;
+    return (
+        <div className="page-container fade-in">
+            {Toast}
+            <PageHeader breadcrumb="DASHBOARD > PROFILE" title="My Profile" />
+            {profileLocked && (
+                <div className="form-card" style={{ marginBottom: 16, borderLeft: '4px solid #f59e0b', padding: '12px 16px' }}>
+                    <strong>Profile locked.</strong> Your details are read-only. Contact the admin office to request changes.
+                </div>
+            )}
+            <div className="form-card" style={{ maxWidth: 750 }}>
+                <div style={{ marginBottom: 16, color: 'var(--text-secondary)' }}>
+                    <p><strong>Registration #:</strong> {registrationNumber || '—'}</p>
+                    <p><strong>Program:</strong> {programName || '—'}</p>
+                </div>
+                <form onSubmit={handleSubmit}>
+                    <div className="two-column-grid" style={{ marginBottom: 20 }}>
+                        <div className="field-group">
+                            <label className="field-label">Blood Group <span className="required">*</span></label>
+                            <select className="field-input field-select" disabled={profileLocked} value={profileForm.blood_group}
+                                onChange={e => setProfileForm({ ...profileForm, blood_group: e.target.value })}>
+                                {['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'].map(bg => <option key={bg} value={bg}>{bg}</option>)}
+                            </select>
+                        </div>
+                        <div className="field-group">
+                            <label className="field-label">Guardian Phone <span className="required">*</span></label>
+                            <input type="text" className="field-input" disabled={profileLocked} value={profileForm.guardian_phone}
+                                onChange={e => setProfileForm({ ...profileForm, guardian_phone: e.target.value })} required />
+                        </div>
+                        <div className="field-group">
+                            <label className="field-label">Guardian Occupation <span className="required">*</span></label>
+                            <input type="text" className="field-input" disabled={profileLocked} value={profileForm.guardian_occupation}
+                                onChange={e => setProfileForm({ ...profileForm, guardian_occupation: e.target.value })} required />
+                        </div>
+                        <div className="field-group">
+                            <label className="field-label">Residential Address <span className="required">*</span></label>
+                            <input type="text" className="field-input" disabled={profileLocked} value={profileForm.residential_address}
+                                onChange={e => setProfileForm({ ...profileForm, residential_address: e.target.value })} required />
+                        </div>
+                        <div className="field-group">
+                            <label className="field-label">Medical Conditions</label>
+                            <input type="text" className="field-input" disabled={profileLocked} value={profileForm.medical_conditions}
+                                onChange={e => setProfileForm({ ...profileForm, medical_conditions: e.target.value })} />
+                        </div>
+                        <div className="field-group">
+                            <label className="field-label">Disabilities</label>
+                            <input type="text" className="field-input" disabled={profileLocked} value={profileForm.disabilities}
+                                onChange={e => setProfileForm({ ...profileForm, disabilities: e.target.value })} />
+                        </div>
+                    </div>
+                    {!profileLocked && (
+                        <button type="submit" className="btn-primary" disabled={submitting}>
+                            {submitting ? 'Saving...' : 'Save Profile'}
+                        </button>
+                    )}
+                </form>
             </div>
         </div>
     );
@@ -439,7 +645,7 @@ export const MyLeavesPage = () => {
             load(),
             myEnrollments(token).then(d => {
                 const flat = normalizeList(d).flatMap(e => (e.course_registrations || []).map(r => ({ ...r, semester_name: e.semester_name })));
-                setSections(flat.filter(r => r.section_id));
+                setSections(flat.filter(r => r.offering_id || r.section_id));
             }),
         ]).finally(() => setLoading(false));
     }, [token]);
@@ -484,7 +690,7 @@ export const MyLeavesPage = () => {
                         <tbody>
                             {items.length === 0 ? <EmptyRow colSpan={6} title="No leave applications" /> : items.map((item, i) => (
                                 <tr key={item.leave_id}>
-                                    <td>{i + 1}</td><td>{item.course_code} — {item.section_name}</td>
+                                    <td>{i + 1}</td><td>{item.course_code} — {item.faculty_name || '—'}</td>
                                     <td>{formatDate(item.start_date)} – {formatDate(item.end_date)}</td>
                                     <td>{item.reason}</td>
                                     <td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase()}</span></td>
@@ -502,7 +708,7 @@ export const MyLeavesPage = () => {
                         <div className="field-group"><label className="field-label">Course Section</label>
                             <select className="field-input field-select" value={form.section} onChange={e => setForm({ ...form, section: e.target.value })}>
                                 <option value="">Select section</option>
-                                {sections.map(s => <option key={s.registration_id} value={s.section_id}>{s.course_code} — {s.section_name}</option>)}
+                                {sections.map(s => <option key={s.registration_id} value={s.offering_id || s.section_id}>{s.course_code} — {s.faculty_name || 'Course'}</option>)}
                             </select>
                         </div>
                         <div className="two-column-grid">
