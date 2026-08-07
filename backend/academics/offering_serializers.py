@@ -16,6 +16,7 @@ class CourseOfferingSerializer(serializers.ModelSerializer):
     semester_name   = serializers.CharField(source='semester.semester_name', read_only=True)
     faculty_name    = serializers.CharField(source='faculty.user.username', read_only=True)
     department_name = serializers.CharField(source='course.department.department_name', read_only=True)
+    department_id = serializers.IntegerField(source='course.department_id', read_only=True)
     program_name    = serializers.SerializerMethodField()
     program_code    = serializers.SerializerMethodField()
     curriculum_semester = serializers.SerializerMethodField()

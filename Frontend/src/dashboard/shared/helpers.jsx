@@ -19,6 +19,20 @@ export const useToast = () => {
     return { showToast, Toast };
 };
 
+export const TableSearchBar = ({ search, onSearchChange, placeholder = 'Search...' }) => (
+    <div className="table-toolbar">
+        <div className="table-search search-bar" style={{ maxWidth: 360 }}>
+            <input
+                type="text"
+                className="search-input"
+                placeholder={placeholder}
+                value={search}
+                onChange={(e) => onSearchChange(e.target.value)}
+            />
+        </div>
+    </div>
+);
+
 export const useTableFilter = (items, searchFields = []) => {
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);

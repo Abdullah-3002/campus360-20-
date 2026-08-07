@@ -111,3 +111,22 @@ class IsAdminOrTeacherOrStudent(BasePermission):
             or user_has_permission(u, 'faculty.view_own_profile')
             or user_has_permission(u, 'students.view_own_profile')
         )
+
+
+class IsSuperuser(BasePermission):
+    """Django superuser only — for setup/maintenance APIs not exposed in dashboards."""
+
+    def has_permission(self, request, view):
+        user = request.user
+        return bool(user and user.is_authenticated and user.is_superuser)
+
+
+class IsFinanceOfficer(BasePermission):
+    """Finance officer operations (fee challans, structures). Superuser bypass."""
+
+    def has_permission(self, request, view):
+        user = request.user
+        return bool(
+            user and user.is_authenticated
+            and (user.is_superuser or user.user_type == 'finance_officer')
+        )

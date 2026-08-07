@@ -7,6 +7,7 @@ import {
 } from '../../../services/academicsService';
 import { normalizeList } from '../../../services/api';
 import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast } from '../../shared/helpers';
+import ModalPortal from '../../shared/ModalPortal';
 import { PlusIcon, BookIcon, XIcon, TrashIcon } from '../../Icons';
 
 const AcademicsPage = () => {
@@ -298,7 +299,7 @@ const AcademicsPage = () => {
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
 
-            {showModal && (
+            <ModalPortal isOpen={showModal} render={() => (
                 <div className="modal-overlay" onClick={() => setShowModal(false)}>
                     <div className="glass-modal" onClick={e => e.stopPropagation()}
                         style={{ maxWidth: '520px', width: '95%', maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
@@ -369,7 +370,7 @@ const AcademicsPage = () => {
                         </div>
                     </div>
                 </div>
-            )}
+            )} />
         </div>
     );
 };

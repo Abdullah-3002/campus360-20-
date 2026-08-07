@@ -38,7 +38,7 @@ class Command(BaseCommand):
             Examination, ExamSchedule, Marks, FinalGrade, Result, ResultApproval,
             MarksEditPermission, OfferingMarksEditRequest,
         )
-        from fees.models import Challan, Payment, Scholarship
+        from fees.models import Challan, Payment
         from attendance.models import Attendance, AttendanceRecord, StudentAttendanceSummary, LeaveApplication
         from faculty.models import Faculty, FacultyCourseAssignment, EmployeeProfile
         from academics.models import CourseOffering, CourseOfferingSchedule, Department
@@ -66,7 +66,6 @@ class Command(BaseCommand):
         bump('enrollments', Enrollment.objects.all().delete()[0])
         bump('payments', Payment.objects.all().delete()[0])
         bump('challans', Challan.objects.all().delete()[0])
-        bump('scholarships', Scholarship.objects.all().delete()[0])
         bump('exam_schedules', ExamSchedule.objects.all().delete()[0])
         bump('examinations', Examination.objects.all().delete()[0])
         bump('offering_schedules', CourseOfferingSchedule.objects.all().delete()[0])

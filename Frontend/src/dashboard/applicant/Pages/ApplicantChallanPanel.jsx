@@ -140,10 +140,8 @@ const ApplicantChallanPanel = ({ application }) => {
 
             <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
 
-                <button className="btn-update" onClick={handleDownload} disabled={loading}>
-
-                    <FileIcon /> {loading ? 'Preparing PDF...' : 'Download Challan PDF'}
-
+                <button className="btn-update" onClick={handleDownload} disabled={loading || application?.challan_paid}>
+                    <FileIcon /> {application?.challan_paid ? 'Challan Paid — Download Disabled' : (loading ? 'Preparing PDF...' : 'Download Challan PDF')}
                 </button>
 
             </div>

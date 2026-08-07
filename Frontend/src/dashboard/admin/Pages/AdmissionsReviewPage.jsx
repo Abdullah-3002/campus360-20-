@@ -8,6 +8,8 @@ import {
     adminVerifyDocument,
     adminReviewChallan,
     adminDeleteApplication,
+    adminGetAdmissionSettings,
+    adminUpdateAdmissionSettings,
 } from '../../../services/admissionService';
 import { listDepartments, listPrograms } from '../../../services/academicsService';
 import { normalizeList } from '../../../services/api';
@@ -53,6 +55,32 @@ const AdmissionsReviewPage = () => {
     const [selectedProgramId, setSelectedProgramId] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [challanSubmitting, setChallanSubmitting] = useState(false);
+    const [admissionsOpen, setAdmissionsOpen] = useState(true);
+    const [settingsSaving, setSettingsSaving] = useState(false);
+
+    const loadSettings = async () => {
+        try {
+            const data = await adminGetAdmissionSettings(token);
+            setAdmissionsOpen(data?.is_open !== false);
+        } catch (e) {
+            console.error(e);
+        }
+    };
+
+    const handleToggleAdmissions = async () => {
+        if (settingsSaving) return;
+        const next = !admissionsOpen;
+        setSettingsSaving(true);
+        try {
+            const data = await adminUpdateAdmissionSettings({ is_open: next }, token);
+            setAdmissionsOpen(data?.is_open !== false);
+            showToast(next ? 'Admissions opened' : 'Admissions closed');
+        } catch (e) {
+            alert(e.response?.data?.error || 'Failed to update admission status');
+        } finally {
+            setSettingsSaving(false);
+        }
+    };
 
     const load = async ({ silent = false } = {}) => {
         if (!silent) setLoading(true);
@@ -74,6 +102,7 @@ const AdmissionsReviewPage = () => {
     useEffect(() => { 
         if (token) {
             load();
+            loadSettings();
             listDepartments(token).then(d => setDepartments(normalizeList(d))).catch(console.error);
         }
     }, [token, tabFilter, selectedDept, selectedProgram]);
@@ -248,6 +277,29 @@ const AdmissionsReviewPage = () => {
             {Toast}
             <PageHeader breadcrumb="DASHBOARD > ADMISSIONS" title="Admission Applications Review" />
 
+            <div className="form-card" style={{ marginBottom: '16px', padding: '16px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap' }}>
+                <div>
+                    <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginBottom: '4px' }}>Admission Window</div>
+                    <div style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
+                        {admissionsOpen
+                            ? 'New applicants can register and submit applications.'
+                            : 'Registration and application submission are disabled while admissions are closed.'}
+                    </div>
+                </div>
+                <button
+                    type="button"
+                    className={`btn-verify ${admissionsOpen ? 'btn-success' : ''}`}
+                    onClick={handleToggleAdmissions}
+                    disabled={settingsSaving}
+                    style={{
+                        minWidth: 160,
+                        background: admissionsOpen ? undefined : '#64748b',
+                    }}
+                >
+                    {settingsSaving ? 'Saving...' : admissionsOpen ? 'Close Admissions' : 'Open Admissions'}
+                </button>
+            </div>
+
             <div className="application-tabs" style={{ marginBottom: '12px' }}>
                 {TAB_FILTERS.map(f => (
                     <button key={f.value} className={`app-tab ${tabFilter === f.value ? 'active' : ''}`}
@@ -323,7 +375,7 @@ const AdmissionsReviewPage = () => {
                 )}
             </div>
 
-            <ModalPortal isOpen={!!selectedApp}>
+            <ModalPortal isOpen={!!selectedApp} render={() => (
                 <div className="modal-overlay" onClick={closeDetail}>
                     <div className="glass-modal glass-modal-lg" onClick={e => e.stopPropagation()}>
                         <div className="modal-header">
@@ -421,7 +473,7 @@ const AdmissionsReviewPage = () => {
                                         <tbody>
                                             {(detail.applicant?.academic_records || []).length === 0 ? (
                                                 <tr><td colSpan={6} className="empty-row">No records</td></tr>
-                                            ) : detail.applicant.academic_records.map(r => (
+                                            ) : (detail.applicant?.academic_records || []).map(r => (
                                                 <tr key={r.id}>
                                                     <td>{r.qualification_level}</td>
                                                     <td>{r.qualification}</td>
@@ -444,7 +496,7 @@ const AdmissionsReviewPage = () => {
                                         <tbody>
                                             {(detail.applicant?.documents || []).length === 0 ? (
                                                 <tr><td colSpan={4} className="empty-row">No documents uploaded</td></tr>
-                                            ) : detail.applicant.documents.map(doc => (
+                                            ) : (detail.applicant?.documents || []).map(doc => (
                                                 <tr key={doc.document_id}>
                                                     <td>{doc.document_type_display || doc.document_type}</td>
                                                     <td>
@@ -516,36 +568,9 @@ const AdmissionsReviewPage = () => {
                                     )}
 
                                     <div className="workflow-step-label">Step 1 — Final Program &amp; Decision</div>
-                                    {!isRegistered && decision === 'approved' && sortedPreferences.length > 1 && (
-                                        <div className="field-group" style={{ marginBottom: '16px', maxWidth: '420px' }}>
-                                            <label className="field-label">
-                                                Assign to Program <span className="required">*</span>
-                                            </label>
-                                            <select
-                                                className="field-input field-select"
-                                                value={selectedProgramId}
-                                                onChange={e => setSelectedProgramId(e.target.value)}
-                                            >
-                                                <option value="">Choose one program from applicant preferences</option>
-                                                {sortedPreferences.map(pref => {
-                                                    const prefProgramId = String(pref.program_id ?? pref.program ?? '');
-                                                    return (
-                                                        <option key={prefProgramId} value={prefProgramId}>
-                                                            {pref.preference_order}. {pref.program_name} ({pref.program_code})
-                                                        </option>
-                                                    );
-                                                })}
-                                            </select>
-                                            <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '6px' }}>
-                                                The applicant listed {sortedPreferences.length} program preferences — select the program they are admitted to.
-                                            </p>
-                                        </div>
-                                    )}
-                                    {decision === 'approved' && !selectedProgramId && !isRegistered && (
+                                    {decision === 'approved' && !selectedProgramId && !isRegistered && sortedPreferences.length > 0 && (
                                         <p style={{ color: 'var(--accent-warning)', fontSize: '0.875rem', marginBottom: '12px' }}>
-                                            {sortedPreferences.length > 1
-                                                ? 'Select a final program from the dropdown or preferences table before approving.'
-                                                : 'Select a final program from the preferences table above before approving.'}
+                                            Select a final program using the radio buttons in the preferences table above before approving.
                                         </p>
                                     )}
                                     <div style={{ marginBottom: '16px', maxWidth: '320px' }}>
@@ -612,7 +637,7 @@ const AdmissionsReviewPage = () => {
                         ) : null}
                     </div>
                 </div>
-            </ModalPortal>
+            )} />
         </div>
     );
 };

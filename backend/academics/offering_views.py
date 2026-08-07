@@ -2,8 +2,8 @@ from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from accounts.permissions import IsAdmin, IsAdminOrTeacher
-from accounts.access_helpers import can_view_offering_roster, user_is_admin, get_faculty_profile
+from accounts.permissions import IsAdminOrTeacher, IsSuperuser
+from accounts.access_helpers import can_view_offering_roster, get_faculty_profile
 from .models import CourseOffering
 from .offering_serializers import (
     CourseOfferingSerializer,
@@ -31,8 +31,14 @@ def list_offerings(request):
     return Response(CourseOfferingSerializer(offerings, many=True).data)
 
 
+OFFERING_MANUAL_MSG = (
+    'Course offerings are created automatically when students enroll '
+    '(after Teacher Course Management assigns faculty). Manual API access is superuser-only.'
+)
+
+
 @api_view(['POST'])
-@permission_classes([IsAdmin])
+@permission_classes([IsAuthenticated, IsSuperuser])
 def create_offering(request):
     serializer = CourseOfferingCreateSerializer(data=request.data)
     if serializer.is_valid():
@@ -60,8 +66,8 @@ def offering_detail(request, offering_id):
         return Response(CourseOfferingSerializer(offering).data)
 
     if request.method == 'PUT':
-        if request.user.user_type != 'admin':
-            return Response({'error': 'Only admin can update offerings.'}, status=status.HTTP_403_FORBIDDEN)
+        if not request.user.is_superuser:
+            return Response({'error': OFFERING_MANUAL_MSG}, status=status.HTTP_403_FORBIDDEN)
         serializer = CourseOfferingCreateSerializer(offering, data=request.data, partial=True)
         if serializer.is_valid():
             serializer.save()
@@ -69,8 +75,8 @@ def offering_detail(request, offering_id):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     if request.method == 'DELETE':
-        if not user_is_admin(request.user):
-            return Response({'error': 'Only admin can deactivate offerings.'}, status=status.HTTP_403_FORBIDDEN)
+        if not request.user.is_superuser:
+            return Response({'error': OFFERING_MANUAL_MSG}, status=status.HTTP_403_FORBIDDEN)
         offering.is_active = False
         offering.save(update_fields=['is_active'])
         return Response({'message': 'Course offering deactivated.'})
@@ -79,33 +85,96 @@ def offering_detail(request, offering_id):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_my_offerings(request):
+    """Teacher courses: assigned program courses, with or without enrolled students."""
     if request.user.user_type != 'teacher':
         return Response({'error': 'Only teachers can access this.'}, status=status.HTTP_403_FORBIDDEN)
-    offerings = CourseOffering.objects.select_related(
-        'course', 'semester', 'course__department',
-    ).filter(faculty__user=request.user)
+
+    from faculty.models import Faculty, FacultyCourseAssignment
+    from academics.models import Semester
+
+    try:
+        faculty = Faculty.objects.get(user=request.user)
+    except Faculty.DoesNotExist:
+        return Response({'error': 'Faculty profile not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    current_semester = Semester.objects.filter(is_current=True).first()
     active_only = request.query_params.get('active', 'true')
+
+    assignments = FacultyCourseAssignment.objects.filter(
+        faculty=faculty, is_active=True,
+    ).select_related('course', 'course__department', 'program', 'program__department')
+
+    offerings_qs = CourseOffering.objects.filter(faculty=faculty).select_related(
+        'course', 'semester', 'course__department',
+    )
     if active_only == 'true':
-        offerings = offerings.filter(is_active=True)
+        offerings_qs = offerings_qs.filter(is_active=True)
     elif active_only == 'false':
-        offerings = offerings.filter(is_active=False)
+        offerings_qs = offerings_qs.filter(marks_locked=True)
+
+    offering_by_course = {o.course_id: o for o in offerings_qs}
+    rows = []
+    seen_course_ids = set()
+
+    for assignment in assignments.order_by('program__program_code', 'course__course_code'):
+        course = assignment.course
+        program = assignment.program
+        offering = offering_by_course.get(course.course_id)
+
+        if offering:
+            data = CourseOfferingSerializer(offering).data
+            data['program_code'] = program.program_code
+            data['program_name'] = program.program_name
+            data['department_name'] = course.department.department_name
+            data['department_id'] = course.department_id
+            data['has_offering'] = True
+        else:
+            data = {
+                'offering_id': None,
+                'section_id': None,
+                'course_id': course.course_id,
+                'course_code': course.course_code,
+                'course_name': course.course_name,
+                'department_name': course.department.department_name,
+                'department_id': course.department_id,
+                'program_code': program.program_code,
+                'program_name': program.program_name,
+                'semester_name': current_semester.semester_name if current_semester else '—',
+                'enrolled_count': 0,
+                'is_active': True,
+                'marks_locked': False,
+                'has_offering': False,
+            }
+        rows.append(data)
+        seen_course_ids.add(course.course_id)
+
+    for offering in offerings_qs:
+        if offering.course_id not in seen_course_ids:
+            rows.append(CourseOfferingSerializer(offering).data)
+
+    dept_id = request.query_params.get('department_id')
     program_id = request.query_params.get('program_id')
-    batch_year = request.query_params.get('batch_year')
+    if dept_id:
+        try:
+            dept_id = int(dept_id)
+            rows = [r for r in rows if r.get('department_id') == dept_id]
+        except (TypeError, ValueError):
+            pass
     if program_id:
-        offering_ids = CourseRegistration.objects.filter(
-            student__program_id=program_id, status='registered',
-        ).values_list('offering_id', flat=True).distinct()
-        offerings = offerings.filter(offering_id__in=offering_ids)
-    if batch_year:
-        offering_ids = CourseRegistration.objects.filter(
-            student__batch_year=batch_year, status='registered',
-        ).values_list('offering_id', flat=True).distinct()
-        offerings = offerings.filter(offering_id__in=offering_ids)
-    return Response(CourseOfferingSerializer(offerings, many=True).data)
+        try:
+            program_id = int(program_id)
+            from academics.models import DegreeProgram
+            prog = DegreeProgram.objects.filter(program_id=program_id).first()
+            if prog:
+                rows = [r for r in rows if r.get('program_code') == prog.program_code]
+        except (TypeError, ValueError):
+            pass
+
+    return Response(rows)
 
 
 @api_view(['POST'])
-@permission_classes([IsAdmin])
+@permission_classes([IsAuthenticated, IsSuperuser])
 def add_offering_schedule(request, offering_id):
     try:
         offering = CourseOffering.objects.get(offering_id=offering_id)

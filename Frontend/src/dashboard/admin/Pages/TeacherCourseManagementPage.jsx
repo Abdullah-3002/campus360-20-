@@ -1,12 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../../context/AuthContext';
-import { PageHeader, useToast, LoadingSpinner } from '../../shared/helpers';
+import { PageHeader, useToast, LoadingSpinner, useTableFilter, TableSearchBar } from '../../shared/helpers';
 import { listDepartments, listPrograms } from '../../../services/academicsService';
 import { normalizeList } from '../../../services/api';
 import {
     getFacultyWorkload, listFaculty, listUnassignedProgramCourses,
     createFacultyCourseAssignment, removeFacultyCourseAssignment,
 } from '../../../services/facultyService';
+import { TrashIcon } from '../../Icons';
 
 const TeacherCourseManagementPage = () => {
     const { token } = useAuth();
@@ -80,10 +81,15 @@ const TeacherCourseManagementPage = () => {
             await removeFacultyCourseAssignment(assignmentId, token);
             showToast('Assignment removed.');
             loadWorkload();
+            if (assignForm.program_id) {
+                listUnassignedProgramCourses(assignForm.program_id, token).then(setUnassigned).catch(console.error);
+            }
         } catch (err) {
             alert(err.response?.data?.error || 'Remove failed');
         }
     };
+
+    const { search, setSearch, paginated, filtered } = useTableFilter(workload, ['employee_code', 'faculty_name', 'department_name', 'home_program']);
 
     if (loading) return <LoadingSpinner message="Loading teacher assignments..." />;
 
@@ -146,6 +152,9 @@ const TeacherCourseManagementPage = () => {
 
             <div className="table-card">
                 <h3 className="section-title" style={{ padding: '16px 16px 0' }}>Teacher Workload</h3>
+                <div style={{ padding: '0 16px 16px' }}>
+                    <TableSearchBar search={search} onSearchChange={setSearch} placeholder="Search teacher, department, program..." />
+                </div>
                 <table className="data-table">
                     <thead>
                         <tr>
@@ -157,22 +166,41 @@ const TeacherCourseManagementPage = () => {
                         </tr>
                     </thead>
                     <tbody>
-                        {workload.length === 0 ? (
-                            <tr><td colSpan={5} style={{ textAlign: 'center', padding: '24px' }}>No assignments yet.</td></tr>
-                        ) : workload.map(row => (
+                        {filtered.length === 0 ? (
+                            <tr><td colSpan={5} style={{ textAlign: 'center', padding: '24px' }}>No teachers found.</td></tr>
+                        ) : filtered.map(row => (
                             <tr key={row.faculty_id}>
                                 <td>{row.employee_code}<br /><small>{row.faculty_name}</small></td>
                                 <td>{row.department_name}</td>
                                 <td>{row.home_program || '—'}</td>
                                 <td><strong>{row.lecture_count}</strong></td>
                                 <td>
-                                    {row.courses.map(c => (
-                                        <div key={c.assignment_id} style={{ marginBottom: '4px' }}>
-                                            {c.course_code} ({c.program_code})
-                                            <button type="button" className="btn-link danger" style={{ marginLeft: '8px' }}
-                                                onClick={() => handleRemove(c.assignment_id)}>Remove</button>
+                                    {row.courses.length === 0 ? (
+                                        <span style={{ color: 'var(--text-secondary)' }}>No courses assigned</span>
+                                    ) : (
+                                        <div className="course-assignment-list">
+                                            {row.courses.map(c => (
+                                                <div key={c.assignment_id} className="course-assignment-chip">
+                                                    <span className="course-assignment-label">
+                                                        <strong>{c.course_code}</strong>
+                                                        <span className="course-assignment-meta">({c.course_name})</span>
+                                                        {c.semester_number != null && (
+                                                            <span className="course-assignment-semester">Sem {c.semester_number}</span>
+                                                        )}
+                                                        <span className="course-assignment-program">{c.program_code}</span>
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        className="action-btn danger course-assignment-remove"
+                                                        title="Remove assignment"
+                                                        onClick={() => handleRemove(c.assignment_id)}
+                                                    >
+                                                        <TrashIcon size={14} />
+                                                    </button>
+                                                </div>
+                                            ))}
                                         </div>
-                                    ))}
+                                    )}
                                 </td>
                             </tr>
                         ))}

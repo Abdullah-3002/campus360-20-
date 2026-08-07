@@ -1,10 +1,11 @@
 import axios from 'axios';
-import { apiGet, apiPost, BASE_URL, getAuthHeader } from './api';
+import { apiGet, apiPost, apiDelete, BASE_URL, getAuthHeader } from './api';
 
 const BASE = '/fees';
 
-export const listFeeStructures = (token) => apiGet(`${BASE}/structures/`, token);
+export const listFeeStructures = (token, params = '') => apiGet(`${BASE}/structures${params}`, token);
 export const createFeeStructure = (data, token) => apiPost(`${BASE}/structures/create/`, data, token);
+export const deleteFeeStructure = (structureId, token) => apiDelete(`${BASE}/structures/${structureId}/`, token);
 
 export const listChallans = (token) => apiGet(`${BASE}/challans/`, token);
 export const myChallans = (token) => apiGet(`${BASE}/challans/me/`, token);
@@ -24,6 +25,3 @@ export const listPayments = (token, verified = '') => {
 };
 export const recordPayment = (data, token) => apiPost(`${BASE}/payments/record/`, data, token);
 export const verifyPayment = (id, data, token) => apiPost(`${BASE}/payments/${id}/verify/`, data, token);
-
-export const listScholarships = (token) => apiGet(`${BASE}/scholarships/`, token);
-export const createScholarship = (data, token) => apiPost(`${BASE}/scholarships/`, data, token);

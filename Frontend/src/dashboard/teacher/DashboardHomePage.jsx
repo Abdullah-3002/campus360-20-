@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { getMySections } from '../../services/sectionsService';
+import { getTeacherAcademicWarnings } from '../../services/enrollmentsService';
 import { listExaminations } from '../../services/examinationsService';
 import { listAttendance } from '../../services/attendanceService';
 import { listNotifications } from '../../services/notificationsService';
@@ -11,14 +12,16 @@ const TeacherDashboardHomePage = ({ onNavigate }) => {
     const { token, user } = useAuth();
     const [loading, setLoading] = useState(true);
     const [stats, setStats] = useState([]);
+    const [warnings, setWarnings] = useState(null);
 
     useEffect(() => {
         const load = async () => {
             if (!token) return;
             setLoading(true);
             try {
-                const [sections, exams, att, notifs] = await Promise.allSettled([
+                const [sections, exams, att, notifs, warn] = await Promise.allSettled([
                     getMySections(token), listExaminations(token), listAttendance(token), listNotifications(token),
+                    getTeacherAcademicWarnings(token),
                 ]);
                 const count = (r) => r.status === 'fulfilled' ? normalizeList(r.value).length : 0;
                 setStats([
@@ -27,6 +30,7 @@ const TeacherDashboardHomePage = ({ onNavigate }) => {
                     { label: 'Attendance Records', value: count(att).toString(), icon: <ClipboardIcon size={20} />, color: '#f59e0b', bg: '#fffbeb' },
                     { label: 'Notifications', value: count(notifs).toString(), icon: <BellIcon size={20} />, color: '#4169E1', bg: '#eef2ff' },
                 ]);
+                if (warn.status === 'fulfilled') setWarnings(warn.value);
             } catch (e) { console.error(e); }
             finally { setLoading(false); }
         };
@@ -53,6 +57,25 @@ const TeacherDashboardHomePage = ({ onNavigate }) => {
                     </div>
                 ))}
             </div>
+
+            {warnings && ((warnings.pending_final_grades || []).length > 0 || (warnings.blocking_promotion || []).length > 0) && (
+                <div className="form-card fade-up" style={{ marginBottom: 20 }}>
+                    <h3 className="section-title" style={{ marginBottom: 12, color: '#b45309' }}>Pending Final Grades</h3>
+                    {(warnings.pending_final_grades || []).map(w => (
+                        <div key={w.offering_id} style={{ padding: 12, marginBottom: 8, background: '#fffbeb', borderRadius: 8, border: '1px solid #fcd34d' }}>
+                            <p style={{ margin: 0, fontWeight: 600 }}>{w.course_code} — {w.course_name}</p>
+                            <p style={{ margin: '4px 0 0', fontSize: '0.875rem' }}>Students waiting: {w.students_waiting}</p>
+                            <p style={{ margin: '4px 0 0', fontSize: '0.875rem', color: 'var(--text-secondary)' }}>Action required: Submit remaining final grades.</p>
+                        </div>
+                    ))}
+                    {(warnings.blocking_promotion || []).map(w => (
+                        <div key={`block-${w.offering_id}`} style={{ padding: 12, marginBottom: 8, background: '#fef2f2', borderRadius: 8, border: '1px solid #fca5a5' }}>
+                            <p style={{ margin: 0, fontWeight: 600, color: '#dc2626' }}>{w.message}</p>
+                        </div>
+                    ))}
+                </div>
+            )}
+
             <div className="home-section quick-links-section fade-up">
                 <div className="section-header"><div className="section-header-icon"><ArrowRightIcon /></div><h2 className="section-title">Quick Actions</h2></div>
                 <div className="quick-links-grid">

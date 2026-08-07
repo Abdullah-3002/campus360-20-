@@ -30,7 +30,12 @@ const ForgotPasswordPage = () => {
             const data = await requestPasswordReset(email);
             setMessage(data.message || 'If an account exists for this email, a reset link has been sent.');
             if (data.reset_link) {
-                setMessage(`${data.message || 'Reset link generated.'} (Dev: ${data.reset_link})`);
+                setMessage(
+                    <>
+                        {data.message || 'Reset link generated.'}{' '}
+                        <a href={data.reset_link}>Open reset page</a>
+                    </>
+                );
             }
         } catch (err) {
             setError(err.response?.data?.email?.[0] || err.response?.data?.error || 'Unable to process request.');
@@ -71,7 +76,7 @@ const ForgotPasswordPage = () => {
                             </div>
 
                             {error && <p style={{ color: '#ef4444', marginBottom: '12px', fontSize: '0.9rem' }}>{error}</p>}
-                            {message && <p style={{ color: '#16a34a', marginBottom: '12px', fontSize: '0.9rem' }}>{message}</p>}
+                            {message && <div style={{ color: '#16a34a', marginBottom: '12px', fontSize: '0.9rem' }}>{message}</div>}
 
                             <button type="submit" className="login-btn-full" disabled={loading}>
                                 {loading ? 'Sending...' : 'SEND RESET LINK'}

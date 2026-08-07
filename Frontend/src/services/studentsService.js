@@ -1,4 +1,5 @@
-import { apiGet, apiPost, apiPut } from './api';
+import axios from 'axios';
+import { apiGet, apiPost, apiPut, getAuthHeader, BASE_URL } from './api';
 
 const BASE = '/students';
 
@@ -20,4 +21,9 @@ export const getMyStudentProfile = (token) => apiGet(`${BASE}/me/`, token);
 export const updateMyStudentProfile = (data, token) => apiPut(`${BASE}/me/profile/`, data, token);
 export const adminUpdateStudentProfile = (studentId, data, token) =>
   apiPut(`${BASE}/${studentId}/profile/`, data, token);
+export const adminDownloadStudentDocument = (studentId, docId, token) =>
+  axios.get(`${BASE_URL}${BASE}/${studentId}/documents/${docId}/download/`, {
+    ...getAuthHeader(token),
+    responseType: 'blob',
+  });
 export const myDegreeProgress = (token) => apiGet(`${BASE}/me/degree-progress/`, token);

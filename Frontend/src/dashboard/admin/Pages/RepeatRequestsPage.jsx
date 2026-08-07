@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../../context/AuthContext';
-import { PageHeader, useToast, LoadingSpinner, getStatusBadgeClass } from '../../shared/helpers';
+import { PageHeader, useToast, LoadingSpinner, getStatusBadgeClass, useTableFilter, TableSearchBar, TablePagination, EmptyRow } from '../../shared/helpers';
 import { listRepeatRequests, reviewRepeatRequest } from '../../../services/enrollmentsService';
 
 const RepeatRequestsPage = () => {
@@ -27,6 +27,10 @@ const RepeatRequestsPage = () => {
     }, [token, filter]);
 
     useEffect(() => { load(); }, [load]);
+
+    const { search, setSearch, paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(
+        items, ['student_name', 'course_code', 'course_name', 'registration_number']
+    );
 
     const handleReview = async (requestId, action) => {
         setSubmitting(requestId);
@@ -58,52 +62,58 @@ const RepeatRequestsPage = () => {
                     <option value="">All</option>
                 </select>
             </div>
-            <div className="table-card">
-                <table className="data-table">
-                    <thead>
-                        <tr>
-                            <th>Student</th>
-                            <th>Course</th>
-                            <th>CH</th>
-                            <th>Semester</th>
-                            <th>Status</th>
-                            <th>Requested</th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {items.length === 0 ? (
-                            <tr><td colSpan={7} style={{ textAlign: 'center', padding: 24 }}>No requests found.</td></tr>
-                        ) : items.map(row => (
-                            <tr key={row.request_id}>
-                                <td>{row.registration_number}<br /><small>{row.student_name}</small></td>
-                                <td>{row.course_code}<br /><small>{row.course_name}</small></td>
-                                <td>{row.credit_hours}</td>
-                                <td>{row.semester_name}</td>
-                                <td><span className={getStatusBadgeClass(row.status)}>{row.status?.toUpperCase()}</span></td>
-                                <td>{row.requested_at ? new Date(row.requested_at).toLocaleDateString() : '—'}</td>
-                                <td>
-                                    {row.status === 'pending' ? (
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 200 }}>
-                                            <input
-                                                className="field-input"
-                                                placeholder="Optional remarks"
-                                                value={remarks[row.request_id] || ''}
-                                                onChange={e => setRemarks(p => ({ ...p, [row.request_id]: e.target.value }))}
-                                            />
-                                            <div style={{ display: 'flex', gap: 8 }}>
-                                                <button type="button" className="btn-save small" disabled={submitting === row.request_id}
-                                                    onClick={() => handleReview(row.request_id, 'approve')}>Approve</button>
-                                                <button type="button" className="btn-secondary small" disabled={submitting === row.request_id}
-                                                    onClick={() => handleReview(row.request_id, 'reject')}>Reject</button>
-                                            </div>
-                                        </div>
-                                    ) : row.admin_remarks || '—'}
-                                </td>
+            <div className="form-card">
+                <TableSearchBar search={search} onSearchChange={(v) => { setSearch(v); setPage(1); }} placeholder="Search student, course..." />
+                <div className="data-table-wrapper">
+                    <table className="data-table">
+                        <thead>
+                            <tr>
+                                <th>Sr#</th>
+                                <th>Student</th>
+                                <th>Course</th>
+                                <th>CH</th>
+                                <th>Semester</th>
+                                <th>Status</th>
+                                <th>Requested</th>
+                                <th>Action</th>
                             </tr>
-                        ))}
-                    </tbody>
-                </table>
+                        </thead>
+                        <tbody>
+                            {paginated.length === 0 ? (
+                                <EmptyRow colSpan={8} title="No requests found" />
+                            ) : paginated.map((row, i) => (
+                                <tr key={row.request_id}>
+                                    <td>{(page - 1) * pageSize + i + 1}</td>
+                                    <td>{row.registration_number}<br /><small>{row.student_name}</small></td>
+                                    <td>{row.course_code}<br /><small>{row.course_name}</small></td>
+                                    <td>{row.credit_hours}</td>
+                                    <td>{row.semester_name}</td>
+                                    <td><span className={getStatusBadgeClass(row.status)}>{row.status?.toUpperCase()}</span></td>
+                                    <td>{row.requested_at ? new Date(row.requested_at).toLocaleDateString() : '—'}</td>
+                                    <td>
+                                        {row.status === 'pending' ? (
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 200 }}>
+                                                <input
+                                                    className="field-input"
+                                                    placeholder="Optional remarks"
+                                                    value={remarks[row.request_id] || ''}
+                                                    onChange={e => setRemarks(p => ({ ...p, [row.request_id]: e.target.value }))}
+                                                />
+                                                <div style={{ display: 'flex', gap: 8 }}>
+                                                    <button type="button" className="btn-save small" disabled={submitting === row.request_id}
+                                                        onClick={() => handleReview(row.request_id, 'approve')}>Approve</button>
+                                                    <button type="button" className="btn-secondary small" disabled={submitting === row.request_id}
+                                                        onClick={() => handleReview(row.request_id, 'reject')}>Reject</button>
+                                                </div>
+                                            </div>
+                                        ) : row.admin_remarks || '—'}
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+                {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
         </div>
     );

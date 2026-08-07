@@ -3,7 +3,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.db.models import ProtectedError
-from accounts.permissions import IsAdmin, require_any_permission
+from accounts.permissions import IsAdmin, require_any_permission, IsSuperuser
 from accounts.audit import log_audit
 from .models import Department, DegreeProgram, Semester, Course, ProgramCourse, CoursePrerequisite, AcademicPolicy
 from .serializers import (
@@ -148,7 +148,7 @@ def list_semesters(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAdmin])
+@permission_classes([IsAuthenticated, IsSuperuser])
 def create_semester(request):
     serializer = SemesterSerializer(data=request.data)
     if serializer.is_valid():
@@ -158,7 +158,7 @@ def create_semester(request):
 
 
 @api_view(['GET', 'PUT'])
-@permission_classes([IsAdmin])
+@permission_classes([IsAuthenticated])
 def semester_detail(request, semester_id):
     try:
         semester = Semester.objects.get(semester_id=semester_id)
@@ -166,7 +166,20 @@ def semester_detail(request, semester_id):
         return Response({'error': 'Semester not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     if request.method == 'GET':
+        if not (request.user.is_superuser or request.user.user_type == 'admin'):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
         return Response(SemesterSerializer(semester).data)
+
+    if not request.user.is_superuser:
+        return Response(
+            {
+                'error': (
+                    'Academic terms are configured at setup via '
+                    'python manage.py seed_erp_data — not from the admin dashboard.'
+                ),
+            },
+            status=status.HTTP_403_FORBIDDEN,
+        )
 
     serializer = SemesterSerializer(semester, data=request.data, partial=True)
     if serializer.is_valid():

@@ -1,8 +1,47 @@
 """Resolve program-scoped teacher assignments for enrollment offerings."""
 from __future__ import annotations
 
+from django.db import IntegrityError
+
 from academics.models import CourseOffering
 from faculty.models import FacultyCourseAssignment
+
+
+def assign_faculty_to_course(faculty, program, course, assigned_by=None):
+    """
+    Assign (or re-assign) a teacher to a program+course.
+    Reactivates soft-deleted rows instead of inserting duplicates.
+    """
+    existing = FacultyCourseAssignment.objects.filter(program=program, course=course).first()
+    if existing:
+        if existing.is_active and existing.faculty_id != faculty.faculty_id:
+            raise ValueError(
+                f'{course.course_code} already has a teacher for {program.program_code}.'
+            )
+        existing.faculty = faculty
+        existing.is_active = True
+        existing.assigned_by = assigned_by
+        existing.save(update_fields=['faculty', 'is_active', 'assigned_by'])
+        return existing, False
+
+    try:
+        return FacultyCourseAssignment.objects.create(
+            faculty=faculty,
+            program=program,
+            course=course,
+            assigned_by=assigned_by,
+        ), True
+    except IntegrityError:
+        existing = FacultyCourseAssignment.objects.get(program=program, course=course)
+        if existing.is_active and existing.faculty_id != faculty.faculty_id:
+            raise ValueError(
+                f'{course.course_code} already has a teacher for {program.program_code}.'
+            ) from None
+        existing.faculty = faculty
+        existing.is_active = True
+        existing.assigned_by = assigned_by
+        existing.save(update_fields=['faculty', 'is_active', 'assigned_by'])
+        return existing, False
 
 
 def get_assigned_faculty(course, program):
@@ -44,7 +83,7 @@ def resolve_offering_for_enrollment(course, program, semester, warnings, notify_
 
 
 def pick_offering_for_student(course, program, semester, student, warnings):
-    """Prefer offering with assigned faculty; fall back to capacity-aware pick."""
+    """Prefer offering with assigned faculty."""
     faculty = get_assigned_faculty(course, program)
     if faculty:
         offering = CourseOffering.objects.filter(
@@ -54,18 +93,12 @@ def pick_offering_for_student(course, program, semester, student, warnings):
             offering = resolve_offering_for_enrollment(
                 course, program, semester, warnings,
             )
-        if offering and offering.enrolled_count < offering.max_capacity:
-            return offering
         if offering:
             return offering
 
-    offerings = CourseOffering.objects.filter(
+    return CourseOffering.objects.filter(
         course=course, semester=semester, is_active=True,
-    ).order_by('offering_id')
-    for off in offerings:
-        if off.enrolled_count < off.max_capacity:
-            return off
-    return offerings.first()
+    ).order_by('offering_id').first()
 
 
 def _notify_missing_teacher(admin_user, course, program):

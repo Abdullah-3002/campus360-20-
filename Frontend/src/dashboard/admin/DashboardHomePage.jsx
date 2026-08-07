@@ -52,9 +52,8 @@ const AdminDashboardHomePage = ({ onNavigate }) => {
     const statCards = [
         { label: 'Active Students', value: summary.students ?? 0, icon: <UserIcon size={20} />, color: '#3b82f6', bg: '#eff6ff' },
         { label: 'Faculty', value: summary.faculty ?? 0, icon: <BookIcon size={20} />, color: '#10b981', bg: '#f0fdf4' },
-        { label: 'Course Assignments', value: summary.course_offerings ?? 0, icon: <ClipboardIcon />, color: '#f59e0b', bg: '#fffbeb' },
-        { label: 'Enrollments', value: summary.enrollments ?? 0, icon: <FileIcon />, color: '#4169E1', bg: '#eef2ff' },
-        { label: 'Examinations', value: summary.examinations ?? 0, icon: <FileIcon />, color: '#06b6d4', bg: '#ecfeff' },
+        { label: 'Course Assignments', value: summary.course_assignments ?? summary.course_offerings ?? 0, icon: <ClipboardIcon />, color: '#f59e0b', bg: '#fffbeb' },
+        { label: 'Course Registrations', value: summary.enrollments ?? 0, icon: <FileIcon />, color: '#4169E1', bg: '#eef2ff' },
         { label: 'Open Complaints', value: summary.complaints_open ?? 0, icon: <BellIcon size={20} />, color: '#ef4444', bg: '#fef2f2' },
         { label: 'Pending Challans', value: summary.challans_pending ?? 0, icon: <FileIcon />, color: '#fbbf24', bg: '#fffbeb' },
     ];
@@ -215,8 +214,8 @@ const AdminDashboardHomePage = ({ onNavigate }) => {
                     </div>
                     <div className="quick-links-grid">
                         <button className="quick-link-btn" onClick={() => onNavigate('students')}><UserIcon size={20} /><span>Students</span></button>
-                        <button className="quick-link-btn" onClick={() => onNavigate('sections')}><ClipboardIcon size={20} /><span>Course Assignments</span></button>
-                        <button className="quick-link-btn" onClick={() => onNavigate('examinations')}><FileIcon /><span>Examinations</span></button>
+                        <button className="quick-link-btn" onClick={() => onNavigate('teacher-courses')}><ClipboardIcon size={20} /><span>Teacher Courses</span></button>
+                        <button className="quick-link-btn" onClick={() => onNavigate('examinations')}><FileIcon /><span>Results & Marks</span></button>
                         <button className="quick-link-btn" onClick={() => onNavigate('enrollments')}><BookIcon size={20} /><span>Enrollments</span></button>
                     </div>
                 </div>

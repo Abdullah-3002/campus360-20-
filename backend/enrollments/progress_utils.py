@@ -1,0 +1,414 @@
+"""Semester progress, repeat monitoring, and batch promotion helpers."""
+from __future__ import annotations
+
+from collections import defaultdict
+
+from academics.models import ProgramCourse, Semester, CourseOffering
+from enrollments.models import CourseRegistration
+from examinations.models import FinalGrade
+from students.models import Student
+
+
+def get_current_academic_semester():
+    return Semester.objects.filter(is_current=True).first()
+
+
+def is_regular_course_for_student(student, course, curriculum_semester=None):
+    sem_num = curriculum_semester if curriculum_semester is not None else student.current_semester
+    return ProgramCourse.objects.filter(
+        program=student.program,
+        course=course,
+        semester_number=sem_num,
+    ).exists()
+
+
+def _offering_completion(offering_id):
+    """Return completion stats for an offering's registered students."""
+    regs = CourseRegistration.objects.filter(
+        offering_id=offering_id,
+        status='registered',
+    )
+    total = regs.count()
+    if total == 0:
+        offering = CourseOffering.objects.select_related(
+            'course', 'faculty__user', 'semester',
+        ).filter(pk=offering_id).first()
+        return {
+            'offering_id': offering_id,
+            'course_code': offering.course.course_code if offering else '',
+            'course_name': offering.course.course_name if offering else '',
+            'teacher_name': offering.faculty.user.username if offering and offering.faculty_id else 'Unassigned',
+            'semester_name': offering.semester.semester_name if offering else '',
+            'marks_locked': bool(offering and offering.marks_locked),
+            'total_students': 0,
+            'graded_students': 0,
+            'pending_students': 0,
+            'is_complete': True,
+            'status': 'completed',
+        }
+    graded = FinalGrade.objects.filter(
+        registration_id__in=regs.values_list('registration_id', flat=True),
+    ).count()
+    pending = total - graded
+    offering = CourseOffering.objects.select_related(
+        'course', 'faculty__user', 'semester',
+    ).filter(pk=offering_id).first()
+    is_complete = pending == 0 and (offering.marks_locked if offering else graded == total)
+    return {
+        'offering_id': offering_id,
+        'course_code': offering.course.course_code if offering else '',
+        'course_name': offering.course.course_name if offering else '',
+        'teacher_name': offering.faculty.user.username if offering and offering.faculty_id else 'Unassigned',
+        'semester_name': offering.semester.semester_name if offering else '',
+        'marks_locked': bool(offering and offering.marks_locked),
+        'total_students': total,
+        'graded_students': graded,
+        'pending_students': pending,
+        'is_complete': is_complete,
+        'status': 'completed' if is_complete else 'pending',
+    }
+
+
+def get_semester_progress(curriculum_semester, academic_semester=None):
+    """
+    Section A — regular curriculum courses for students in curriculum_semester.
+    Repeat registrations are excluded.
+    """
+    academic_semester = academic_semester or get_current_academic_semester()
+    students = Student.objects.filter(
+        current_semester=curriculum_semester,
+        status='active',
+    ).select_related('program')
+    student_ids = list(students.values_list('student_id', flat=True))
+    student_count = len(student_ids)
+
+    if not academic_semester or not student_ids:
+        return {
+            'curriculum_semester': curriculum_semester,
+            'academic_semester': _semester_payload(academic_semester),
+            'student_count': student_count,
+            'regular_courses_total': 0,
+            'regular_courses_completed': 0,
+            'status': 'in_progress' if student_count else 'no_students',
+            'status_label': 'No Students' if not student_count else 'In Progress',
+            'courses': [],
+            'pending_courses': [],
+        }
+
+    regs = CourseRegistration.objects.filter(
+        student_id__in=student_ids,
+        status='registered',
+        enrollment__semester=academic_semester,
+    ).select_related('course', 'student__program', 'offering__faculty__user', 'offering__course')
+
+    offering_ids = set()
+    for reg in regs:
+        if not reg.offering_id:
+            continue
+        if not is_regular_course_for_student(reg.student, reg.course, curriculum_semester):
+            continue
+        offering_ids.add(reg.offering_id)
+
+    courses = []
+    pending_courses = []
+    for oid in sorted(offering_ids):
+        comp = _offering_completion(oid)
+        courses.append(comp)
+        if not comp['is_complete']:
+            pending_courses.append({
+                **comp,
+                'affected_students': comp['pending_students'],
+            })
+
+    completed = sum(1 for c in courses if c['is_complete'])
+    total = len(courses)
+    if student_count == 0:
+        status = 'no_students'
+        label = 'No Students'
+    elif total == 0:
+        status = 'in_progress'
+        label = 'In Progress'
+    elif completed == total:
+        status = 'ready_for_promotion'
+        label = 'Ready for Promotion'
+    else:
+        status = 'in_progress'
+        label = 'In Progress'
+
+    return {
+        'curriculum_semester': curriculum_semester,
+        'academic_semester': _semester_payload(academic_semester),
+        'student_count': student_count,
+        'regular_courses_total': total,
+        'regular_courses_completed': completed,
+        'status': status,
+        'status_label': label,
+        'courses': courses,
+        'pending_courses': pending_courses,
+    }
+
+
+def get_repeat_progress(academic_semester=None):
+    """Section B — repeat/improvement course offerings (non-regular registrations)."""
+    academic_semester = academic_semester or get_current_academic_semester()
+    if not academic_semester:
+        return {'academic_semester': None, 'items': []}
+
+    regs = CourseRegistration.objects.filter(
+        status='registered',
+        enrollment__semester=academic_semester,
+    ).select_related('student__program', 'course', 'offering__faculty__user')
+
+    repeat_by_offering = defaultdict(lambda: {'students': set(), 'offering': None})
+    for reg in regs:
+        if not reg.offering_id:
+            continue
+        if is_regular_course_for_student(reg.student, reg.course):
+            continue
+        repeat_by_offering[reg.offering_id]['students'].add(reg.student_id)
+
+    items = []
+    for oid, data in repeat_by_offering.items():
+        comp = _offering_completion(oid)
+        items.append({
+            **comp,
+            'waiting_students': comp['pending_students'],
+            'enrolled_students': comp['total_students'],
+            'status_label': 'Completed' if comp['is_complete'] else 'Pending Grades',
+        })
+
+    items.sort(key=lambda x: x.get('course_code', ''))
+    return {
+        'academic_semester': _semester_payload(academic_semester),
+        'items': items,
+    }
+
+
+def get_teacher_workflow_warnings(faculty):
+    """Pending final grades + courses blocking semester promotion."""
+    if not faculty:
+        return {'pending_final_grades': [], 'blocking_promotion': []}
+
+    offerings = CourseOffering.objects.filter(
+        faculty=faculty,
+        is_active=True,
+    ).select_related('course', 'semester')
+
+    pending = []
+    blocking = []
+    for offering in offerings:
+        comp = _offering_completion(offering.offering_id)
+        if comp['total_students'] == 0:
+            continue
+        if comp['pending_students'] > 0 or not offering.marks_locked:
+            entry = {
+                'offering_id': offering.offering_id,
+                'course_code': offering.course.course_code,
+                'course_name': offering.course.course_name,
+                'students_waiting': comp['pending_students'],
+                'marks_locked': offering.marks_locked,
+            }
+            pending.append(entry)
+
+            # Check if this offering blocks any curriculum semester promotion
+            regs = CourseRegistration.objects.filter(
+                offering=offering,
+                status='registered',
+            ).select_related('student')
+            blocked_sems = set()
+            for reg in regs:
+                if is_regular_course_for_student(reg.student, reg.course):
+                    blocked_sems.add(reg.student.current_semester)
+            for sem in blocked_sems:
+                prog = get_semester_progress(sem, offering.semester)
+                if prog['status'] != 'ready_for_promotion' and not comp['is_complete']:
+                    blocking.append({
+                        **entry,
+                        'curriculum_semester': sem,
+                        'message': (
+                            f'This course is preventing Semester {sem} '
+                            'from becoming Ready for Promotion.'
+                        ),
+                    })
+                    break
+
+    return {
+        'pending_final_grades': pending,
+        'blocking_promotion': blocking,
+    }
+
+
+def get_student_academic_status(student):
+    """Dashboard summary for a student."""
+    from fees.models import Challan
+
+    if student.status == 'graduated':
+        return {
+            'current_semester': student.current_semester,
+            'semester_status': 'Graduated',
+            'semester_progress': None,
+            'repeat_courses': [],
+            'financial_status': 'N/A',
+            'registration_blocked': False,
+            'registration_block_reason': '',
+            'is_graduated': True,
+        }
+
+    academic_semester = get_current_academic_semester()
+    curriculum_sem = student.current_semester
+
+    progress = get_semester_progress(curriculum_sem, academic_semester)
+    repeat_items = []
+    if academic_semester:
+        regs = CourseRegistration.objects.filter(
+            student=student,
+            status='registered',
+            enrollment__semester=academic_semester,
+        ).select_related('course', 'offering__faculty__user')
+        for reg in regs:
+            if not reg.offering_id:
+                continue
+            if is_regular_course_for_student(student, reg.course):
+                continue
+            fg = FinalGrade.objects.filter(registration=reg).first()
+            faculty_name = '—'
+            if reg.offering and reg.offering.faculty_id and reg.offering.faculty.user_id:
+                faculty_name = reg.offering.faculty.user.username
+            repeat_items.append({
+                'course_code': reg.course.course_code,
+                'course_name': reg.course.course_name,
+                'teacher_name': faculty_name,
+                'status': 'Completed' if fg else 'Waiting for Teacher Submission',
+            })
+
+    financial_status = 'Paid'
+    registration_blocked = False
+    registration_block_reason = ''
+    if academic_semester:
+        challan = Challan.objects.filter(student=student, semester=academic_semester).first()
+        if challan and challan.status != 'paid':
+            financial_status = challan.status.title()
+            has_regs = CourseRegistration.objects.filter(
+                student=student,
+                enrollment__semester=academic_semester,
+                status='registered',
+            ).exists()
+            if not has_regs:
+                registration_blocked = True
+                registration_block_reason = 'Outstanding Semester Fee — contact the Finance Office.'
+
+    return {
+        'current_semester': curriculum_sem,
+        'semester_status': progress['status_label'],
+        'semester_progress': progress,
+        'repeat_courses': repeat_items,
+        'financial_status': financial_status,
+        'registration_blocked': registration_blocked,
+        'registration_block_reason': registration_block_reason,
+        'is_graduated': False,
+    }
+
+
+def promote_curriculum_semester_batch(curriculum_semester, academic_semester, performed_by):
+    """
+    Batch promote all active students in a curriculum semester after regular
+    courses are complete. Generates results, publishes, and advances semester.
+    """
+    from examinations.models import Result, ResultApproval
+    from examinations.results_pipeline import ensure_semester_result
+    from examinations.views import _publish_single_result
+
+    progress = get_semester_progress(curriculum_semester, academic_semester)
+    if progress['status'] != 'ready_for_promotion':
+        return {
+            'success': False,
+            'error': 'Semester is not ready for promotion. Complete all regular courses first.',
+            'progress': progress,
+        }
+
+    students = Student.objects.filter(current_semester=curriculum_semester, status='active')
+    if not students.exists():
+        return {'success': False, 'error': 'No active students in this semester.'}
+
+    for student in students:
+        ensure_semester_result(student, academic_semester)
+
+    summary = {
+        'success': True,
+        'curriculum_semester': curriculum_semester,
+        'results_generated': {'students_processed': students.count()},
+        'promoted': [],
+        'held_back': [],
+        'graduated': [],
+        'registration_blocked': [],
+        'skipped': [],
+    }
+
+    for student in students:
+        try:
+            student.refresh_from_db()
+            if student.current_semester != curriculum_semester:
+                summary['skipped'].append({
+                    'registration_number': student.registration_number,
+                    'error': 'Already promoted.',
+                })
+                continue
+
+            result = ensure_semester_result(student, academic_semester)
+            if result.status == 'fail':
+                summary['held_back'].append({
+                    'registration_number': student.registration_number,
+                    'student_name': student.user.username,
+                    'reason': 'Failed semester — manual review required.',
+                })
+                continue
+
+            ResultApproval.objects.get_or_create(
+                result=result,
+                defaults={'approved_by': performed_by, 'remarks': 'Auto-approved for batch promotion.'},
+            )
+
+            if result.is_published:
+                if student.current_semester != curriculum_semester:
+                    continue
+                from enrollments.promotion import promote_student_after_published_result
+                promo = promote_student_after_published_result(
+                    student, academic_semester, performed_by=performed_by,
+                )
+            else:
+                outcome = _publish_single_result(result, performed_by)
+                promo = outcome['promotion']
+
+            entry = {
+                'registration_number': student.registration_number,
+                'student_name': student.user.username,
+            }
+            if promo.get('graduated'):
+                summary['graduated'].append(entry)
+            elif promo.get('promoted'):
+                if promo.get('registration_blocked'):
+                    summary['registration_blocked'].append({
+                        **entry,
+                        'reason': 'Promoted — course registration blocked until fee is paid.',
+                    })
+                else:
+                    summary['promoted'].append(entry)
+            else:
+                summary['held_back'].append({**entry, 'reason': promo.get('reason', 'Not promoted')})
+        except Exception as exc:
+            summary['skipped'].append({
+                'registration_number': student.registration_number,
+                'error': str(exc),
+            })
+
+    return summary
+
+
+def _semester_payload(semester):
+    if not semester:
+        return None
+    return {
+        'semester_id': semester.semester_id,
+        'semester_name': semester.semester_name,
+        'is_current': semester.is_current,
+    }

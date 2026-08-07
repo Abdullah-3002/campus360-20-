@@ -15,7 +15,7 @@ _LEGACY_TYPE_PERMISSIONS = {
     },
     'student': {
         'examinations.view_own_results', 'examinations.view_own_grades',
-        'enrollments.register_courses', 'enrollments.view_own_enrollment',
+        'enrollments.view_own_enrollment',
         'complaints.create_complaint', 'complaints.view_own_complaint',
         'announcements.view_announcement', 'students.view_own_profile',
         'fees.view_own_fees', 'attendance.view_own_attendance',

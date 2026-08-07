@@ -4,7 +4,10 @@ const BASE = '/faculty';
 
 export const listDesignations = (token) => apiGet(`${BASE}/designations/`, token);
 
-export const listFaculty = (token, params = '') => apiGet(`${BASE}/${params}`, token);
+export const listFaculty = (token, departmentId = '') => {
+  const qs = departmentId ? `?department=${departmentId}` : '';
+  return apiGet(`${BASE}${qs}`, token);
+};
 
 export const getFaculty = (id, token) => apiGet(`${BASE}/${id}/`, token);
 

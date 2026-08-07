@@ -1,8 +1,19 @@
 // src/components/Footer.jsx
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 
 const Footer = () => {
+    const navigate = useNavigate();
+    const location = useLocation();
+
+    const scrollToSection = (sectionId) => {
+        if (location.pathname === '/') {
+            document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
+        } else {
+            navigate(`/#${sectionId}`);
+        }
+    };
+
     return (
         <footer id="footer" className="footer">
             <div className="container">
@@ -20,21 +31,20 @@ const Footer = () => {
                         <h4>About University</h4>
                         <ul className="footer-links">
                             <li><Link to="/" onClick={() => window.scrollTo(0, 0)}>Home</Link></li>
-                            <li><a href="#" onClick={(e) => { e.preventDefault(); alert("Programs coming soon!"); }}>Undergraduate Programs</a></li>
-                            <li><a href="#" onClick={(e) => { e.preventDefault(); alert("Programs coming soon!"); }}>Postgraduate Programs</a></li>
-                            <li><a href="#" onClick={(e) => { e.preventDefault(); alert("Structure coming soon!"); }}>Fee Structure</a></li>
-                            <li><a href="#" onClick={(e) => { e.preventDefault(); alert("Profiles coming soon!"); }}>Faculty Profiles</a></li>
+                            <li><Link to="/signup">Undergraduate Programs</Link></li>
+                            <li><Link to="/signup">Postgraduate Programs</Link></li>
+                            <li><Link to="/signup">Apply &amp; View Fees</Link></li>
+                            <li><Link to="/login">Faculty &amp; Staff Portal</Link></li>
                         </ul>
                     </div>
                     <div className="footer-col">
                         <h4>Useful Links</h4>
                         <ul className="footer-links">
-                            <li><a href="#">About Us</a></li>
-                            <li><a href="#">Contact Us</a></li>
-                            <li><a href="#">Faculties</a></li>
-                            <li><a href="#">Download</a></li>
-                            <li><a href="#">Board of Societies</a></li>
-                            <li><a href="#">FAQs</a></li>
+                            <li><a href="#about" onClick={(e) => { e.preventDefault(); scrollToSection('about'); }}>About Us</a></li>
+                            <li><a href="#footer" onClick={(e) => { e.preventDefault(); scrollToSection('footer'); }}>Contact Us</a></li>
+                            <li><a href="#features" onClick={(e) => { e.preventDefault(); scrollToSection('features'); }}>Campus Life</a></li>
+                            <li><Link to="/history">University History</Link></li>
+                            <li><Link to="/login">Student Login</Link></li>
                         </ul>
                     </div>
                     <div className="footer-col">
@@ -49,9 +59,9 @@ const Footer = () => {
                             📧 info@uskt.edu.pk
                         </p>
                         <div style={{ marginTop: '20px', display: 'flex', gap: '15px' }}>
-                            <a href="#" className="accent-text">Facebook</a>
-                            <a href="#" className="accent-text">Twitter</a>
-                            <a href="#" className="accent-text">LinkedIn</a>
+                            <a href="https://facebook.com" target="_blank" rel="noreferrer" className="accent-text">Facebook</a>
+                            <a href="https://twitter.com" target="_blank" rel="noreferrer" className="accent-text">Twitter</a>
+                            <a href="https://linkedin.com" target="_blank" rel="noreferrer" className="accent-text">LinkedIn</a>
                         </div>
                     </div>
                 </div>

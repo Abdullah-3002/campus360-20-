@@ -25,10 +25,32 @@ from django.conf import settings
 @permission_classes([AllowAny])
 def register(request):
     """User registration endpoint"""
+    from admissions.settings_utils import is_admissions_open
+    if not is_admissions_open():
+        return Response(
+            {'error': 'Admissions are currently closed. Registration is not available.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
     serializer = UserRegistrationSerializer(data=request.data)
     if serializer.is_valid():
         user = serializer.save()
         ensure_user_role_for_type(user)
+
+        from admissions.models import Applicant
+        profile_data = getattr(user, '_registration_profile', {}) or {}
+        dob = profile_data.get('date_of_birth') or None
+        Applicant.objects.update_or_create(
+            user=user,
+            defaults={
+                'first_name': profile_data.get('first_name') or '',
+                'last_name': profile_data.get('last_name') or '',
+                'gender': profile_data.get('gender') or '',
+                'date_of_birth': dob,
+                'cnic': profile_data.get('cnic') or '',
+                'phone': profile_data.get('phone') or '',
+            },
+        )
         
         # Auto-login after registration
         session = create_login_session(user, request)
@@ -551,15 +573,13 @@ def create_user_credentials(request):
                 current_address=curr_addr,
                 permanent_address=perm_addr,
             )
-            from faculty.models import FacultyCourseAssignment
             from academics.models import Course
+            from faculty.assignment_utils import assign_faculty_to_course
             course = Course.objects.get(course_id=request.data.get('course_id'))
-            FacultyCourseAssignment.objects.create(
-                faculty=fac_obj,
-                program=program,
-                course=course,
-                assigned_by=request.user,
-            )
+            try:
+                assign_faculty_to_course(fac_obj, program, course, assigned_by=request.user)
+            except ValueError as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
     log_audit(request, 'create_credentials', 'user', user.user_id, new_value={'user_type': user_type})
 

@@ -12,13 +12,14 @@ import { LoadingSpinner } from '../dashboard/shared/helpers';
 
 
 
-import LandingPage from '../pages/LandingPage';
+import LandingPage from '../Pages/LandingPage';
 
 import LoginPage from '../Pages/LoginPage';
 
 import SignupPage from '../Pages/SignupPage';
 
 import ForgotPasswordPage from '../Pages/ForgotPasswordPage';
+import ResetPasswordPage from '../Pages/ResetPasswordPage';
 
 import HistoryPage from '../Pages/HistoryPage';
 
@@ -88,6 +89,7 @@ export default function AppRoutes() {
                     <Route path="/signup" element={<GuestRoute><SignupPage /></GuestRoute>} />
 
                     <Route path="/forgot-password" element={<GuestRoute><ForgotPasswordPage /></GuestRoute>} />
+                    <Route path="/reset-password" element={<GuestRoute><ResetPasswordPage /></GuestRoute>} />
 
 
 

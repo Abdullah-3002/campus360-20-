@@ -4,6 +4,7 @@ import { listFaculty, getFaculty, updateFaculty, deleteFaculty } from '../../../
 import { listDepartments } from '../../../services/academicsService';
 import { normalizeList } from '../../../services/api';
 import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, getStatusBadgeClass } from '../../shared/helpers';
+import ModalPortal from '../../shared/ModalPortal';
 import { UserIcon, XIcon, TrashIcon } from '../../Icons';
 
 const EMPLOYMENT_OPTIONS = [
@@ -160,7 +161,9 @@ const FacultyListingPage = () => {
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
 
-            {selectedFaculty && (
+            <ModalPortal
+                isOpen={!!selectedFaculty}
+                render={() => (
                 <div className="modal-overlay" onClick={closeModal}>
                     <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '640px', width: '95%' }}>
                         <div className="modal-header">
@@ -219,7 +222,8 @@ const FacultyListingPage = () => {
                         </div>
                     </div>
                 </div>
-            )}
+                )}
+            />
         </div>
     );
 };

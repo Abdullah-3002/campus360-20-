@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../../../context/AuthContext';
-import { addAcademicRecord, uploadDocument, deleteDocument, getMyDocuments } from '../../../services/admissionService';
+import { addAcademicRecord, uploadDocument, deleteDocument, getMyDocuments, getAcademicRecords } from '../../../services/admissionService';
 import { getAcademicRecordError } from '../../../utils/validation';
 import { saveFormDraft, loadFormDraft, clearFormDraft } from '../../../utils/formDraft';
 import { FileIcon, UploadIcon, XIcon, TrashIcon, PlusIcon, InfoIcon } from '../../Icons';
@@ -30,7 +30,12 @@ const AddAcademicInfoPage = ({ onCancel }) => {
     const [uploadingDocs, setUploadingDocs] = useState(false);
     const [loadingDocs, setLoadingDocs] = useState(true);
     const [fieldErrors, setFieldErrors] = useState({});
+    const [existingRecords, setExistingRecords] = useState([]);
     const fileRef = useRef(null);
+
+    const hasMatricRecord = existingRecords.some(r => r.qualification_level === 'matric');
+    const hasInterRecord = existingRecords.some(r => r.qualification_level === 'inter');
+    const todayStr = new Date().toISOString().split('T')[0];
 
     const authorityOptions = [
         { value: 'BISE Lahore', label: 'BISE Lahore' },
@@ -64,18 +69,12 @@ const AddAcademicInfoPage = ({ onCancel }) => {
         ]
     };
 
-    // Document title options based on qualification level
+    // Document title options based on qualification level (marksheet OR certificate — not both required)
     const getDocumentTitleOptions = () => {
         if (formFields.qualification_level === 'matric') {
-            return [
-                { value: 'matric_marksheet', label: 'Matric Marksheet' },
-                { value: 'matric_certificate', label: 'Matric Certificate' },
-            ];
+            return [{ value: 'matric_marksheet', label: 'Matric Marksheet' }];
         } else if (formFields.qualification_level === 'inter') {
-            return [
-                { value: 'inter_marksheet', label: 'Inter Marksheet' },
-                { value: 'inter_certificate', label: 'Inter Certificate' },
-            ];
+            return [{ value: 'inter_marksheet', label: 'Inter Marksheet' }];
         }
         return [];
     };
@@ -86,28 +85,28 @@ const AddAcademicInfoPage = ({ onCancel }) => {
         }
     }, [formFields, user?.user_id]);
 
-    // Load existing academic documents when component mounts
     useEffect(() => {
-        const loadAcademicDocuments = async () => {
+        const loadData = async () => {
             if (!token) return;
             try {
-                const allDocs = await getMyDocuments(token);
+                const [allDocs, recordsData] = await Promise.all([
+                    getMyDocuments(token),
+                    getAcademicRecords(token),
+                ]);
                 const docsArray = Array.isArray(allDocs) ? allDocs : (allDocs?.results || []);
-                // Filter only academic documents
-                const academicDocs = docsArray.filter(doc => 
-                    doc.document_type === 'matric_marksheet' || 
-                    doc.document_type === 'matric_certificate' ||
-                    doc.document_type === 'inter_marksheet' || 
-                    doc.document_type === 'inter_certificate'
+                const academicDocs = docsArray.filter(doc =>
+                    ['matric_marksheet', 'matric_certificate', 'inter_marksheet', 'inter_certificate'].includes(doc.document_type)
                 );
                 setUploadedDocs(academicDocs);
+                const recordsArray = Array.isArray(recordsData) ? recordsData : (recordsData?.results || []);
+                setExistingRecords(recordsArray);
             } catch (error) {
-                console.error('Failed to load academic documents:', error);
+                console.error('Failed to load academic data:', error);
             } finally {
                 setLoadingDocs(false);
             }
         };
-        loadAcademicDocuments();
+        loadData();
     }, [token]);
 
     const handleDrag = (e) => {
@@ -227,6 +226,14 @@ const AddAcademicInfoPage = ({ onCancel }) => {
         fieldErrors[key] ? <span className="field-error">{fieldErrors[key]}</span> : null
     );
 
+    const formatApiErrors = (data) => {
+        if (!data || typeof data !== 'object') return 'Request failed';
+        return Object.entries(data).map(([k, v]) => {
+            const label = k === 'obtained' ? 'Obtained marks' : k === 'total' ? 'Total marks' : k;
+            return `${label}: ${Array.isArray(v) ? v[0] : v}`;
+        }).join('\n');
+    };
+
     const handleSubmit = async () => {
         const errors = validateFields();
         setFieldErrors(errors);
@@ -237,46 +244,65 @@ const AddAcademicInfoPage = ({ onCancel }) => {
         }
 
         const level = formFields.qualification_level;
-        const requiredDocTypes = level === 'matric'
-            ? ['matric_marksheet', 'matric_certificate']
-            : level === 'inter'
-                ? ['inter_marksheet', 'inter_certificate']
-                : [];
-        const missingDocs = requiredDocTypes.filter(
-            (t) => !uploadedDocs.some((d) => d.document_type === t)
-        );
-        if (missingDocs.length > 0) {
-            alert('Upload both marksheet and certificate for this qualification before saving the record.');
-            return;
+        const docType = level === 'matric' ? 'matric_marksheet' : level === 'inter' ? 'inter_marksheet' : '';
+
+        if (selectedFile) {
+            if (selectedFile.size > 1048576) {
+                alert('File size must be ≤ 1 MB.');
+                return;
+            }
+            if (!docType) {
+                alert('Select qualification level before choosing a document.');
+                return;
+            }
         }
 
         setSubmitting(true);
-        
         try {
+            let docs = [...uploadedDocs];
+            if (selectedFile && docType) {
+                await uploadDocument({ document_type: docType, file: selectedFile }, token);
+                const allDocs = await getMyDocuments(token);
+                const docsArray = Array.isArray(allDocs) ? allDocs : (allDocs?.results || []);
+                docs = docsArray.filter(doc =>
+                    ['matric_marksheet', 'matric_certificate', 'inter_marksheet', 'inter_certificate'].includes(doc.document_type)
+                );
+                setUploadedDocs(docs);
+                setSelectedFile(null);
+                if (fileRef.current) fileRef.current.value = '';
+            }
+
+            const levelDocTypes = level === 'matric'
+                ? ['matric_marksheet', 'matric_certificate']
+                : level === 'inter'
+                    ? ['inter_marksheet', 'inter_certificate']
+                    : [];
+            const hasLevelDoc = levelDocTypes.some(t => docs.some(d => d.document_type === t));
+            if (levelDocTypes.length > 0 && !hasLevelDoc) {
+                alert('Select and attach a marksheet file, then save.');
+                return;
+            }
+
             const recordData = {
                 authority: formFields.authority,
                 qualification_level: formFields.qualification_level,
                 qualification: formFields.qualification,
                 institute: formFields.institute,
                 roll_number: formFields.roll_number.trim(),
-                start_year: parseInt(formFields.start_year),
-                end_year: parseInt(formFields.end_year),
+                start_year: parseInt(formFields.start_year, 10),
+                end_year: parseInt(formFields.end_year, 10),
                 grading_system: 'marks',
                 obtained: parseFloat(formFields.obtained),
                 total: parseFloat(formFields.total),
             };
-            
+
             await addAcademicRecord(recordData, token);
             if (user?.user_id) clearFormDraft(user.user_id, 'academic');
-            alert('Academic record saved successfully!');
+            alert('Academic record and document saved successfully!');
             onCancel();
         } catch (error) {
             console.error('Error saving academic record:', error);
-            const errorMsg = error.response?.data?.message || 
-                            error.response?.data?.error || 
-                            JSON.stringify(error.response?.data) ||
-                            'Failed to save academic record';
-            alert('Failed to save: ' + errorMsg);
+            alert('Failed to save:\n' + formatApiErrors(error.response?.data));
         } finally {
             setSubmitting(false);
         }
@@ -349,8 +375,12 @@ const AddAcademicInfoPage = ({ onCancel }) => {
                             onBlur={() => handleFieldBlur('qualification_level')}
                         >
                             <option value="">Select Level</option>
-                            <option value="matric">Matric</option>
-                            <option value="inter">Intermediate</option>
+                            <option value="matric" disabled={hasMatricRecord || hasInterRecord}>
+                                Matric{hasMatricRecord ? ' (already added)' : hasInterRecord ? ' (add Inter first — cannot add Matric after Inter)' : ''}
+                            </option>
+                            <option value="inter" disabled={hasInterRecord || !hasMatricRecord}>
+                                Intermediate{hasInterRecord ? ' (already added)' : !hasMatricRecord ? ' (add Matric first)' : ''}
+                            </option>
                         </select>
                         {renderFieldError('qualification_level')}
                     </div>
@@ -486,7 +516,7 @@ const AddAcademicInfoPage = ({ onCancel }) => {
 
                 <div className="info-banner compact">
                     <InfoIcon />
-                    <span>Upload your academic documents (Marksheets, Certificates). Each file size must be ≤ 1 MB. Accepted: PDF, JPG, PNG</span>
+                    <span>Upload your academic marksheet (PDF, JPG, or PNG). One document per qualification level. Max 1 MB.</span>
                 </div>
 
                 <div className="two-column-grid">
@@ -550,13 +580,9 @@ const AddAcademicInfoPage = ({ onCancel }) => {
                 </div>
 
                 <div className="form-actions" style={{ justifyContent: 'flex-start', marginTop: '10px' }}>
-                    <button 
-                        className="btn-add" 
-                        onClick={handleAddDoc} 
-                        disabled={!selectedFile || uploadingDocs}
-                    >
-                        {uploadingDocs ? 'Uploading...' : <><PlusIcon /> Upload Document</>}
-                    </button>
+                    <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: 8 }}>
+                        Attach your marksheet below — it will upload when you click Save Academic Record.
+                    </p>
                 </div>
 
                 {/* Uploaded Documents Table */}
@@ -609,7 +635,7 @@ const AddAcademicInfoPage = ({ onCancel }) => {
                     Cancel
                 </button>
                 <button className="btn-save" onClick={handleSubmit} disabled={submitting}>
-                    {submitting ? 'Saving...' : 'Save Academic Record'}
+                    {submitting ? 'Saving...' : 'Save Academic Record & Document'}
                 </button>
             </div>
         </div>

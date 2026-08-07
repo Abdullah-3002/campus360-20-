@@ -81,33 +81,3 @@ class Payment(models.Model):
 
     class Meta:
         db_table = 'payment'
-
-
-class Scholarship(models.Model):
-    SCHOLARSHIP_TYPE_CHOICES = [
-        ('merit', 'Merit'), ('need_based', 'Need Based'),
-        ('employee_child', 'Employee Child'), ('minority', 'Minority'), 
-        ('disability', 'Disability'), ('other', 'Other'),
-    ]
-
-    scholarship_id   = models.AutoField(primary_key=True)
-    student          = models.ForeignKey('students.Student', on_delete=models.CASCADE, related_name='scholarships')
-    scholarship_type = models.CharField(max_length=50, choices=SCHOLARSHIP_TYPE_CHOICES)
-    amount           = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
-    percentage       = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
-    semester         = models.ForeignKey(
-        'academics.Semester', on_delete=models.SET_NULL,
-        null=True, blank=True, related_name='scholarships'
-    )
-    start_date       = models.DateField()
-    end_date         = models.DateField(null=True, blank=True)
-    is_active        = models.BooleanField(default=True)
-    awarded_by       = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
-        null=True, blank=True, related_name='awarded_scholarships'
-    )
-    remarks          = models.TextField(blank=True)
-    created_at       = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        db_table = 'scholarship'

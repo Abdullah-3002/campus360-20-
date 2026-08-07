@@ -20,5 +20,6 @@ urlpatterns = [
     path('<int:student_id>/transcript/', views.transcript_view, name='student-transcript'),
     path('<int:student_id>/status/', views.update_student_status, name='update-student-status'),
     path('<int:student_id>/profile/', views.admin_update_student_profile, name='admin-update-student-profile'),
+    path('<int:student_id>/documents/<int:doc_id>/download/', views.admin_download_student_document, name='admin-download-student-document'),
     path('<int:student_id>/', views.get_student, name='get-student'),
 ]

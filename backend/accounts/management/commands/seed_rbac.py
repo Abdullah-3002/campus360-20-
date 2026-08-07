@@ -49,7 +49,6 @@ APP_PERMISSIONS = [
     # Enrollments
     ('enrollments.view_enrollment', 'enrollments', 'view', 'View enrollments'),
     ('enrollments.view_own_enrollment', 'enrollments', 'view_own', 'View own enrollment'),
-    ('enrollments.register_courses', 'enrollments', 'register', 'Register for courses'),
     # Examinations
     ('examinations.view_examination', 'examinations', 'view', 'View examinations'),
     ('examinations.create_examination', 'examinations', 'create', 'Create examinations'),
@@ -97,7 +96,7 @@ TEACHER_PERMS = {
 
 STUDENT_PERMS = {
     'examinations.view_own_results', 'examinations.view_own_grades',
-    'enrollments.register_courses', 'enrollments.view_own_enrollment',
+    'enrollments.view_own_enrollment',
     'complaints.create_complaint', 'complaints.view_own_complaint', 'complaints.use_thread',
     'announcements.view_announcement', 'students.view_own_profile',
     'fees.view_own_fees', 'attendance.view_own_attendance',

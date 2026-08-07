@@ -31,47 +31,6 @@ def my_enrollments(request):
     return Response(EnrollmentSerializer(enrollments, many=True).data)
 
 
-@api_view(['POST'])
-@permission_classes([IsAuthenticated])
-def register_courses(request):
-    """Self-service registration is disabled — students are enrolled automatically."""
-    return Response(
-        {
-            'error': (
-                'Manual course registration is not available. '
-                'Courses are assigned automatically when you are admitted and after each semester result is published.'
-            ),
-        },
-        status=status.HTTP_403_FORBIDDEN,
-    )
-
-
-@api_view(['POST'])
-@permission_classes([IsAuthenticated])
-def drop_course(request, registration_id):
-    if request.user.user_type != 'student':
-        return Response({'error': 'Only students can drop courses.'}, status=status.HTTP_403_FORBIDDEN)
-
-    try:
-        reg = CourseRegistration.objects.select_related('offering', 'enrollment__semester').get(
-            registration_id=registration_id,
-            student__user=request.user,
-            status='registered'
-        )
-    except CourseRegistration.DoesNotExist:
-        return Response({'error': 'Registration not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-    reg.status = 'dropped'
-    reg.dropped_date = timezone.now().date()
-    reg.drop_reason = request.data.get('drop_reason', '')
-    reg.save(update_fields=['status', 'dropped_date', 'drop_reason'])
-
-    reg.offering.enrolled_count = max(0, reg.offering.enrolled_count - 1)
-    reg.offering.save(update_fields=['enrolled_count'])
-
-    return Response({'message': f'{reg.course.course_code} dropped successfully.'})
-
-
 @api_view(['GET'])
 @permission_classes([IsAdmin])
 def list_enrollments(request):
@@ -200,6 +159,9 @@ def my_failed_courses(request):
     except Student.DoesNotExist:
         return Response({'error': 'No student record found.'}, status=status.HTTP_404_NOT_FOUND)
 
+    if student.status == 'graduated':
+        return Response({'failed_courses': [], 'pending_requests': [], 'max_repeat_credit_hours': MAX_REPEAT_CREDIT_HOURS})
+
     current_semester = Semester.objects.filter(is_current=True).first()
     if not current_semester:
         return Response({'failed_courses': [], 'pending_requests': []})
@@ -246,6 +208,11 @@ def repeat_course_requests(request):
         student = Student.objects.select_related('program').get(user=request.user)
     except Student.DoesNotExist:
         return Response({'error': 'No student record found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    if student.status == 'graduated':
+        if request.method == 'GET':
+            return Response([])
+        return Response({'error': 'Graduated students cannot request repeat courses.'}, status=status.HTTP_403_FORBIDDEN)
 
     current_semester = Semester.objects.filter(is_current=True).first()
     if not current_semester:
@@ -372,3 +339,102 @@ def review_repeat_request(request, request_id):
         'message': f'Repeat request {repeat_req.status}.',
         'request': RepeatCourseRequestSerializer(repeat_req).data,
     })
+
+
+# ── Academic Progress ─────────────────────────────────────────────
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated, require_permission('enrollments.view_enrollment')])
+def academic_progress_semester(request):
+    from .progress_utils import get_semester_progress, get_current_academic_semester
+
+    try:
+        curriculum_sem = int(request.query_params.get('curriculum_semester', 1))
+    except (TypeError, ValueError):
+        return Response({'error': 'curriculum_semester is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    academic_semester = get_current_academic_semester()
+    sem_id = request.query_params.get('semester_id')
+    if sem_id:
+        try:
+            academic_semester = Semester.objects.get(semester_id=sem_id)
+        except Semester.DoesNotExist:
+            return Response({'error': 'Academic semester not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    return Response(get_semester_progress(curriculum_sem, academic_semester))
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated, require_permission('enrollments.view_enrollment')])
+def academic_progress_repeat(request):
+    from .progress_utils import get_repeat_progress, get_current_academic_semester
+
+    academic_semester = get_current_academic_semester()
+    sem_id = request.query_params.get('semester_id')
+    if sem_id:
+        try:
+            academic_semester = Semester.objects.get(semester_id=sem_id)
+        except Semester.DoesNotExist:
+            return Response({'error': 'Academic semester not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    return Response(get_repeat_progress(academic_semester))
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated, require_permission('enrollments.view_enrollment')])
+def academic_progress_promote(request):
+    from .progress_utils import promote_curriculum_semester_batch, get_current_academic_semester
+    from accounts.audit import log_audit
+
+    try:
+        curriculum_sem = int(request.data.get('curriculum_semester'))
+    except (TypeError, ValueError):
+        return Response({'error': 'curriculum_semester is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    academic_semester = get_current_academic_semester()
+    sem_id = request.data.get('semester_id')
+    if sem_id:
+        try:
+            academic_semester = Semester.objects.get(semester_id=sem_id)
+        except Semester.DoesNotExist:
+            return Response({'error': 'Academic semester not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    if not academic_semester:
+        return Response({'error': 'No current academic semester configured.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    summary = promote_curriculum_semester_batch(curriculum_sem, academic_semester, request.user)
+    if summary.get('success'):
+        log_audit(
+            request, 'promote_semester_batch', 'curriculum_semester',
+            curriculum_sem, new_value=summary,
+        )
+        return Response(summary)
+    return Response(summary, status=status.HTTP_400_BAD_REQUEST)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def my_academic_status(request):
+    from .progress_utils import get_student_academic_status
+
+    if request.user.user_type != 'student':
+        return Response({'error': 'Students only.'}, status=status.HTTP_403_FORBIDDEN)
+    try:
+        student = Student.objects.get(user=request.user)
+    except Student.DoesNotExist:
+        return Response({'error': 'Student record not found.'}, status=status.HTTP_404_NOT_FOUND)
+    return Response(get_student_academic_status(student))
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def teacher_academic_warnings(request):
+    from accounts.access_helpers import get_faculty_profile
+    from .progress_utils import get_teacher_workflow_warnings
+
+    if request.user.user_type not in ('teacher', 'admin'):
+        return Response({'error': 'Teachers only.'}, status=status.HTTP_403_FORBIDDEN)
+    faculty = get_faculty_profile(request.user)
+    if request.user.user_type == 'teacher' and not faculty:
+        return Response({'error': 'Faculty profile required.'}, status=status.HTTP_403_FORBIDDEN)
+    return Response(get_teacher_workflow_warnings(faculty))

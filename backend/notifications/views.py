@@ -11,6 +11,51 @@ from .models import NotificationType, Notification, Announcement
 from .serializers import NotificationTypeSerializer, NotificationSerializer, AnnouncementSerializer
 
 
+def _recipients_for_announcement(announcement):
+    """Resolve active users who should receive an in-app notification."""
+    from accounts.models import User
+
+    audience = announcement.target_audience or 'all'
+    qs = User.objects.filter(is_active=True)
+
+    if audience == 'students':
+        return qs.filter(user_type='student')
+    if audience in ('faculty', 'teachers'):
+        return qs.filter(user_type='teacher')
+    if audience == 'staff':
+        return qs.exclude(user_type__in=['student', 'teacher', 'applicant'])
+    if audience == 'specific_program' and announcement.target_program_id:
+        return qs.filter(user_type='student', student_profile__program_id=announcement.target_program_id)
+    if audience.startswith('batch_'):
+        try:
+            batch_year = int(audience.split('_', 1)[1])
+            return qs.filter(user_type='student', student_profile__batch_year=batch_year)
+        except (IndexError, ValueError):
+            return qs.none()
+    if audience.startswith('semester_') and announcement.target_semester_id:
+        return qs.filter(user_type='student')
+    return qs
+
+
+def _fan_out_announcement_notifications(announcement):
+    """Create inbox Notification rows so announcements appear under My Notifications."""
+    notif_type, _ = NotificationType.objects.get_or_create(
+        type_name='General',
+        defaults={'description': 'General campus notifications'},
+    )
+    recipients = _recipients_for_announcement(announcement).distinct()
+    Notification.objects.bulk_create([
+        Notification(
+            notification_type=notif_type,
+            recipient=user,
+            title=announcement.title,
+            message=announcement.content,
+            priority=announcement.priority,
+        )
+        for user in recipients.iterator(chunk_size=500)
+    ], batch_size=500)
+
+
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def list_my_notifications(request):
@@ -46,6 +91,26 @@ def mark_all_read(request):
 @api_view(['POST'])
 @permission_classes([IsAdmin])
 def send_notification(request):
+    title = (request.data.get('title') or '').strip()
+    message = (request.data.get('message') or request.data.get('content') or '').strip()
+    broadcast = request.data.get('broadcast') or request.data.get('recipient_type') == 'all'
+
+    if broadcast:
+        if not title or not message:
+            return Response(
+                {'error': 'title and message are required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        announcement = Announcement.objects.create(
+            title=title,
+            content=message,
+            announcement_type=request.data.get('announcement_type', 'general'),
+            target_audience=request.data.get('target_audience', 'all'),
+            created_by=request.user,
+        )
+        _fan_out_announcement_notifications(announcement)
+        return Response(AnnouncementSerializer(announcement).data, status=status.HTTP_201_CREATED)
+
     data = {**request.data, 'recipient': request.data.get('recipient')}
     serializer = NotificationSerializer(data=data)
     if serializer.is_valid():
@@ -69,8 +134,7 @@ def list_announcements(request):
                 Q(target_audience='all') |
                 Q(target_audience='students') |
                 Q(target_audience=f'batch_{student.batch_year}') |
-                Q(target_program=student.program) |
-                Q(target_semester__isnull=True)
+                Q(target_audience='specific_program', target_program=student.program)
             )
         else:
             qs = qs.filter(target_audience__in=['all', 'students'])
@@ -150,8 +214,9 @@ def create_announcement(request):
 
     serializer = AnnouncementSerializer(data=data)
     if serializer.is_valid():
-        serializer.save(created_by=request.user)
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
+        announcement = serializer.save(created_by=request.user)
+        _fan_out_announcement_notifications(announcement)
+        return Response(AnnouncementSerializer(announcement).data, status=status.HTTP_201_CREATED)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 

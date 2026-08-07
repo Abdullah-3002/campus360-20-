@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../../context/AuthContext';
-import { listStudents, getStudent, adminUpdateStudentProfile } from '../../../services/studentsService';
+import { listStudents, getStudent, adminUpdateStudentProfile, adminDownloadStudentDocument } from '../../../services/studentsService';
 import { listDepartments, listPrograms } from '../../../services/academicsService';
 import { normalizeList } from '../../../services/api';
 import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, getStatusBadgeClass, formatDate } from '../../shared/helpers';
@@ -26,6 +26,21 @@ const StudentsListingPage = () => {
     const [profileForm, setProfileForm] = useState({});
     const [savingProfile, setSavingProfile] = useState(false);
 
+    const downloadDoc = async (doc) => {
+        if (!detail?.student_id) return;
+        try {
+            const res = await adminDownloadStudentDocument(detail.student_id, doc.document_id, token);
+            const url = window.URL.createObjectURL(new Blob([res.data]));
+            const link = document.createElement('a');
+            link.href = url;
+            link.setAttribute('download', doc.file_name || 'document');
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+        } catch (e) {
+            alert('Failed to download document');
+        }
+    };
     const buildParams = () => {
         const p = new URLSearchParams();
         if (selectedDept) p.set('department', selectedDept);
@@ -150,9 +165,9 @@ const StudentsListingPage = () => {
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
 
-            <ModalPortal isOpen={!!(detail || detailLoading)}>
+            <ModalPortal isOpen={!!(detail || detailLoading)} render={() => (
                 <div className="modal-overlay" onClick={() => setDetail(null)}>
-                    <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '780px', width: '95%', maxHeight: '90vh', overflowY: 'auto' }}>
+                    <div className="glass-modal glass-modal-lg" onClick={e => e.stopPropagation()}>
                         <div className="modal-header">
                             <div>
                                 <h3>Student Profile</h3>
@@ -241,7 +256,10 @@ const StudentsListingPage = () => {
                                         <h4 style={{ marginBottom: '8px' }}>Submitted Documents</h4>
                                         <ul>
                                             {detail.applicant_documents.map(d => (
-                                                <li key={d.document_id}>{d.document_type_display || d.document_type}: {d.file_name}</li>
+                                                <li key={d.document_id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                                                    <span>{d.document_type_display || d.document_type}: {d.file_name}</span>
+                                                    <button type="button" className="btn-secondary small" onClick={() => downloadDoc(d)}>Download</button>
+                                                </li>
                                             ))}
                                         </ul>
                                     </>)}
@@ -250,7 +268,7 @@ const StudentsListingPage = () => {
                         </div>
                     </div>
                 </div>
-            </ModalPortal>
+            )} />
         </div>
     );
 };

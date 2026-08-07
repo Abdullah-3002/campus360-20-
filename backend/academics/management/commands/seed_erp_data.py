@@ -2,8 +2,14 @@
 Seed ERP reference data: semester, courses, curriculum links, fee structures,
 exam types, grade scale, and notification types.
 
-Does NOT create demo teachers, students, or course offerings — create those via
-Admin → Credentials after seeding.
+Academic terms (Semester rows) are created here — not via the admin dashboard.
+Re-run this command to refresh the current term dates. Superusers can also
+use the semesters API for maintenance.
+
+Course offerings are NOT seeded; they are created automatically when students
+enroll (teacher must be assigned in Teacher Course Management first).
+
+Does NOT create demo teachers or students — create those via Admin → Credentials.
 
 Run after migrations and seed_admission_programs:
   python manage.py seed_admission_programs
@@ -55,7 +61,7 @@ COMPLAINT_CATEGORIES = [
     ('Academic', 'Issues related to courses, grades, or faculty'),
     ('Administrative', 'Registration, documents, or office services'),
     ('Facilities', 'Campus infrastructure, labs, or hostel'),
-    ('Financial', 'Fee challans, scholarships, or payments'),
+    ('Financial', 'Fee challans or payments'),
     ('Harassment', 'Conduct or safety concerns'),
 ]
 
@@ -112,6 +118,7 @@ class Command(BaseCommand):
         year = today.year
 
         Semester.objects.filter(is_current=True).update(is_current=False)
+        # Current academic term — sole setup path for normal deployments (no admin semester UI).
         end_date = today + timedelta(days=120)
         semester, _ = Semester.objects.update_or_create(
             semester_name=f'Spring {year}',
@@ -254,10 +261,13 @@ class Command(BaseCommand):
                         program_links += 1
 
         for name, desc in COMPLAINT_CATEGORIES:
-            ComplaintCategory.objects.get_or_create(
+            cat, created = ComplaintCategory.objects.get_or_create(
                 category_name=name,
                 defaults={'description': desc},
             )
+            if not created and cat.description != desc:
+                cat.description = desc
+                cat.save(update_fields=['description'])
 
         for type_name, desc in NOTIFICATION_TYPES:
             NotificationType.objects.get_or_create(

@@ -5,7 +5,7 @@ from rest_framework import serializers
 from academics.models import DegreeProgram
 from .models import (
     Applicant, AcademicRecord, AdmissionApplication, ProgramPreference,
-    ApplicantDocument, AdmissionDecision, AdmissionLog
+    ApplicantDocument, AdmissionDecision, AdmissionLog, AdmissionSettings,
 )
 
 
@@ -13,6 +13,11 @@ class ApplicantSerializer(serializers.ModelSerializer):
     class Meta:
         model = Applicant
         exclude = ['user', 'created_at', 'updated_at']
+        extra_kwargs = {
+            'first_name': {'required': False, 'allow_blank': True},
+            'last_name': {'required': False, 'allow_blank': True},
+            'profile_image': {'required': False, 'allow_null': True, 'allow_blank': True},
+        }
 
 
 class AcademicRecordSerializer(serializers.ModelSerializer):
@@ -52,12 +57,21 @@ class AcademicRecordSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({'obtained': 'Obtained marks are required.'})
         if total is None:
             raise serializers.ValidationError({'total': 'Total marks are required.'})
-        if total <= 0:
-            raise serializers.ValidationError({'total': 'Total marks must be greater than zero.'})
-        if obtained <= 0:
-            raise serializers.ValidationError({'obtained': 'Obtained marks must be greater than zero.'})
-        if obtained > total:
-            raise serializers.ValidationError({'obtained': 'Obtained marks cannot exceed total marks.'})
+        try:
+            obtained_val = float(obtained)
+            total_val = float(total)
+        except (TypeError, ValueError):
+            raise serializers.ValidationError({'obtained': 'Enter valid numeric marks.'})
+        if total_val <= 0:
+            raise serializers.ValidationError({'total': 'Total marks must be greater than zero (e.g. 1100).'})
+        if obtained_val <= 0:
+            raise serializers.ValidationError({'obtained': 'Obtained marks must be greater than zero (e.g. 950).'})
+        if obtained_val > 99999:
+            raise serializers.ValidationError({'obtained': 'Obtained marks cannot exceed 99,999.'})
+        if total_val > 9999999:
+            raise serializers.ValidationError({'total': 'Total marks cannot exceed 9,999,999.'})
+        if obtained_val > total_val:
+            raise serializers.ValidationError({'obtained': 'Obtained marks cannot be greater than total marks.'})
 
         level = attrs.get('qualification_level', '')
         if level not in ('matric', 'inter'):
@@ -165,3 +179,10 @@ class AdmissionLogSerializer(serializers.ModelSerializer):
         model = AdmissionLog
         fields = '__all__'
         read_only_fields = ['log_id', 'timestamp']
+
+
+class AdmissionSettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AdmissionSettings
+        fields = ['is_open', 'updated_at']
+        read_only_fields = ['updated_at']

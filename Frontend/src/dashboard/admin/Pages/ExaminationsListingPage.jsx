@@ -1,13 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../../context/AuthContext';
 import {
-    listExaminations, createExamination, listResults, publishResult, approveResult,
-    listExamTypes, addExamSchedule, listMarksEditRequests, reviewMarksEditRequest,
+    listResults, publishResult, approveResult,
+    listMarksEditRequests, reviewMarksEditRequest,
     generateSemesterResults, publishSemesterResults, revokeMarksEditRequest,
-    getSemesterAssessmentStatus, initializeSemesterAssessments, bulkScheduleFormalExams,
     listOfferingEditRequests, reviewOfferingMarksEdit,
 } from '../../../services/examinationsService';
-import { listSections } from '../../../services/sectionsService';
 import { listSemesters } from '../../../services/academicsService';
 import { normalizeList } from '../../../services/api';
 import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass } from '../../shared/helpers';
@@ -17,79 +15,41 @@ import { FileTextIcon, XIcon } from '../../Icons';
 const ExaminationsListingPage = () => {
     const { token } = useAuth();
     const { showToast, Toast } = useToast();
-    const [activeTab, setActiveTab] = useState('exams');
-    const [exams, setExams] = useState([]);
+    const [activeTab, setActiveTab] = useState('results');
     const [results, setResults] = useState([]);
-    const [examTypes, setExamTypes] = useState([]);
     const [marksEditRequests, setMarksEditRequests] = useState([]);
     const [offeringEditRequests, setOfferingEditRequests] = useState([]);
     const [activeEditPermissions, setActiveEditPermissions] = useState([]);
     const [promotionSummary, setPromotionSummary] = useState(null);
     const [marksEditSubTab, setMarksEditSubTab] = useState('pending');
     const [loading, setLoading] = useState(true);
-    const [showCustomModal, setShowCustomModal] = useState(false);
-    const [showBulkScheduleModal, setShowBulkScheduleModal] = useState(false);
-    const [setupStatus, setSetupStatus] = useState(null);
-    const [filterSemesterId, setFilterSemesterId] = useState('');
-    const [initializing, setInitializing] = useState(false);
-    const [showScheduleModal, setShowScheduleModal] = useState(false);
-    const [selectedExam, setSelectedExam] = useState(null);
     const [reviewModal, setReviewModal] = useState(null);
     const [reviewModalType, setReviewModalType] = useState('student');
     const [reviewForm, setReviewForm] = useState({ action: 'approve', review_notes: '', hours: 48 });
-    const [formData, setFormData] = useState({
-        exam_name: '', offering: '', exam_type: '', total_marks: 100,
-        exam_date: '', duration_minutes: 180, passing_marks: 50,
-    });
-    const [sections, setSections] = useState([]);
     const [semesters, setSemesters] = useState([]);
     const [genSemesterId, setGenSemesterId] = useState('');
-    const [scheduleForm, setScheduleForm] = useState({
-        exam_date: '', start_time: '09:00', end_time: '12:00', duration_minutes: 180,
-        room_number: '', building_name: '', student_count: '',
-    });
-    const [bulkScheduleForm, setBulkScheduleForm] = useState({
-        mid_exam_date: '', mid_start_time: '09:00', mid_end_time: '12:00', mid_room: '', mid_building: '',
-        final_exam_date: '', final_start_time: '09:00', final_end_time: '15:00', final_room: '', final_building: '',
-    });
     const [submitting, setSubmitting] = useState(false);
 
-    const load = async (semIdOverride) => {
+    const load = async () => {
         setLoading(true);
-        const semId = semIdOverride ?? filterSemesterId;
         try {
-            const examParams = semId ? `semester=${semId}` : '';
-            const [e, r, types, requests, activePerms, offeringReqs, sec, sem] = await Promise.all([
-                listExaminations(token, examParams),
+            const [r, requests, activePerms, offeringReqs, sem] = await Promise.all([
                 listResults(token),
-                listExamTypes(token),
                 listMarksEditRequests(token, 'pending'),
                 listMarksEditRequests(token, 'approved'),
                 listOfferingEditRequests(token, 'pending'),
-                listSections(token, true, semId ? `?semester=${semId}` : ''),
                 listSemesters(token),
             ]);
-            setExams(normalizeList(e));
             setResults(normalizeList(r));
-            setExamTypes(normalizeList(types));
             setMarksEditRequests(Array.isArray(requests) ? requests : normalizeList(requests));
             setOfferingEditRequests(Array.isArray(offeringReqs) ? offeringReqs : normalizeList(offeringReqs));
             const activeList = (Array.isArray(activePerms) ? activePerms : normalizeList(activePerms))
                 .filter(p => p.is_active && p.request_status === 'approved');
             setActiveEditPermissions(activeList);
-            setSections(normalizeList(sec));
             const semList = normalizeList(sem);
             setSemesters(semList);
-            const currentSem = semList.find(s => s.is_current) || semList[0];
-            const effectiveSemId = semId || (currentSem ? String(currentSem.semester_id) : '');
-            if (!filterSemesterId && effectiveSemId) setFilterSemesterId(effectiveSemId);
-            if (effectiveSemId) {
-                try {
-                    const status = await getSemesterAssessmentStatus(token, effectiveSemId);
-                    setSetupStatus(status);
-                } catch { setSetupStatus(null); }
-            }
             if (semList.length && !genSemesterId) {
+                const currentSem = semList.find(s => s.is_current) || semList[0];
                 setGenSemesterId(String(currentSem?.semester_id || semList[0].semester_id));
             }
         } catch (err) { console.error(err); }
@@ -97,100 +57,18 @@ const ExaminationsListingPage = () => {
     };
 
     useEffect(() => {
-        if (token) load(filterSemesterId || undefined);
-    }, [token, filterSemesterId]);
+        if (token) load();
+    }, [token]);
 
-    const currentData = activeTab === 'exams' ? exams : activeTab === 'results' ? results
+    const currentData = activeTab === 'results' ? results
         : marksEditSubTab === 'offering' ? offeringEditRequests
         : (marksEditSubTab === 'pending' ? marksEditRequests : activeEditPermissions);
-    const searchFields = activeTab === 'exams'
-        ? ['exam_name', 'course_code']
-        : activeTab === 'results'
-            ? ['student_reg', 'semester_name']
-            : marksEditSubTab === 'offering'
-                ? ['course_code', 'faculty_name', 'reason']
-                : ['student_reg', 'student_name', 'course_code', 'teacher_name'];
+    const searchFields = activeTab === 'results'
+        ? ['student_reg', 'semester_name']
+        : marksEditSubTab === 'offering'
+            ? ['course_code', 'faculty_name', 'reason']
+            : ['student_reg', 'student_name', 'course_code', 'teacher_name'];
     const { search, setSearch, page, setPage, paginated, filtered, totalPages, pageSize } = useTableFilter(currentData, searchFields);
-
-    const handleSubmit = async () => {
-        if (!formData.exam_name || !formData.offering || !formData.exam_type || !formData.exam_date) {
-            alert('Exam name, course offering, type, and date are required.');
-            return;
-        }
-        const sec = sections.find(s => String(s.offering_id || s.section_id) === String(formData.offering));
-        if (!sec) { alert('Invalid course offering'); return; }
-        setSubmitting(true);
-        try {
-            await createExamination({
-                exam_name: formData.exam_name,
-                course: sec.course,
-                semester: sec.semester,
-                offering: parseInt(formData.offering, 10),
-                exam_type: parseInt(formData.exam_type, 10),
-                total_marks: parseFloat(formData.total_marks),
-                passing_marks: parseFloat(formData.passing_marks),
-                duration_minutes: parseInt(formData.duration_minutes, 10),
-                exam_date: formData.exam_date,
-            }, token);
-            showToast('Examination created');
-            setShowCustomModal(false);
-            load();
-        } catch (e) { alert(e.response?.data?.error || JSON.stringify(e.response?.data) || 'Failed to create examination'); }
-        finally { setSubmitting(false); }
-    };
-
-    const handleInitializeAssessments = async () => {
-        if (!filterSemesterId) { alert('Select a semester'); return; }
-        if (!confirm('Create standard assessments (Assignment, Quiz, Mid, Final) for all course assignments in this semester?')) return;
-        setInitializing(true);
-        try {
-            const res = await initializeSemesterAssessments({ semester_id: parseInt(filterSemesterId, 10) }, token);
-            showToast(res.message || 'Assessments initialized');
-            load(filterSemesterId);
-        } catch (e) {
-            alert(e.response?.data?.error || 'Failed to initialize assessments');
-        } finally {
-            setInitializing(false);
-        }
-    };
-
-    const handleBulkSchedule = async () => {
-        if (!filterSemesterId) { alert('Select a semester'); return; }
-        if (!bulkScheduleForm.mid_room && !bulkScheduleForm.final_room) {
-            alert('Enter at least one room for Mid Term or Final Term.');
-            return;
-        }
-        setSubmitting(true);
-        try {
-            const payload = { semester_id: parseInt(filterSemesterId, 10) };
-            if (bulkScheduleForm.mid_exam_date && bulkScheduleForm.mid_room) {
-                payload.mid_term = {
-                    exam_date: bulkScheduleForm.mid_exam_date,
-                    start_time: bulkScheduleForm.mid_start_time,
-                    end_time: bulkScheduleForm.mid_end_time,
-                    room_number: bulkScheduleForm.mid_room,
-                    building_name: bulkScheduleForm.mid_building,
-                };
-            }
-            if (bulkScheduleForm.final_exam_date && bulkScheduleForm.final_room) {
-                payload.final_term = {
-                    exam_date: bulkScheduleForm.final_exam_date,
-                    start_time: bulkScheduleForm.final_start_time,
-                    end_time: bulkScheduleForm.final_end_time,
-                    room_number: bulkScheduleForm.final_room,
-                    building_name: bulkScheduleForm.final_building,
-                };
-            }
-            const res = await bulkScheduleFormalExams(payload, token);
-            showToast(res.message || 'Formal exams scheduled');
-            setShowBulkScheduleModal(false);
-            load(filterSemesterId);
-        } catch (e) {
-            alert(e.response?.data?.error || 'Failed to schedule exams');
-        } finally {
-            setSubmitting(false);
-        }
-    };
 
     const handleGenerateResults = async () => {
         if (!genSemesterId) { alert('Select a semester'); return; }
@@ -199,38 +77,6 @@ const ExaminationsListingPage = () => {
             showToast('Results generated from final grades');
             load();
         } catch (e) { alert(e.response?.data?.error || 'Failed to generate results'); }
-    };
-
-    const openScheduleModal = (exam) => {
-        setSelectedExam(exam);
-        setScheduleForm({
-            exam_date: exam.exam_date || new Date().toISOString().split('T')[0],
-            start_time: '09:00', end_time: '12:00', duration_minutes: 180,
-            room_number: '', building_name: '', student_count: '',
-        });
-        setShowScheduleModal(true);
-    };
-
-    const handleScheduleSubmit = async () => {
-        if (!selectedExam || !scheduleForm.exam_date || !scheduleForm.room_number) {
-            alert('Exam date and room number are required.');
-            return;
-        }
-        setSubmitting(true);
-        try {
-            await addExamSchedule(selectedExam.exam_id, {
-                ...scheduleForm,
-                duration_minutes: parseInt(scheduleForm.duration_minutes, 10),
-                student_count: scheduleForm.student_count ? parseInt(scheduleForm.student_count, 10) : null,
-            }, token);
-            showToast('Exam schedule added');
-            setShowScheduleModal(false);
-            load();
-        } catch (e) {
-            alert(e.response?.data?.error || 'Failed to add schedule');
-        } finally {
-            setSubmitting(false);
-        }
     };
 
     const handlePublish = async (id) => {
@@ -335,42 +181,27 @@ const ExaminationsListingPage = () => {
         }
     };
 
-    if (loading) return <LoadingSpinner message="Loading examinations..." />;
+    if (loading) return <LoadingSpinner message="Loading results..." />;
 
     return (
         <div className="page-container fade-in">
             {Toast}
-            <PageHeader breadcrumb="DASHBOARD > EXAMINATIONS" title="Examinations Management" />
+            <PageHeader breadcrumb="DASHBOARD > RESULTS" title="Results & Marks" />
 
-            <p style={{ color: 'var(--text-secondary)', marginBottom: 16, maxWidth: 820 }}>
-                Standard assessments (assignments, quizzes, mid &amp; final) are created automatically when you assign courses to teachers.
-                Use <strong>Initialize Semester</strong> to backfill any missing assessments. Teachers enter marks; you publish results here.
-            </p>
-
-            {activeTab === 'exams' && setupStatus && (
-                <div className="assessment-status-bar">
-                    <div className="assessment-stat-pill">
-                        <strong>{setupStatus.offerings_with_assessments}/{setupStatus.total_offerings}</strong> courses ready
-                    </div>
-                    {setupStatus.offerings_missing_assessments > 0 && (
-                        <div className="assessment-stat-pill" style={{ borderColor: '#f59e0b' }}>
-                            <strong>{setupStatus.offerings_missing_assessments}</strong> missing assessments
-                        </div>
-                    )}
-                    <div className="assessment-stat-pill">
-                        <strong>{setupStatus.awaiting_marks}</strong> awaiting teacher marks
-                    </div>
-                    <div className="assessment-stat-pill">
-                        <strong>{setupStatus.marks_locked}</strong> marks submitted (locked)
-                    </div>
-                </div>
-            )}
+            <div className="form-card" style={{ marginBottom: 16, padding: '16px 20px' }}>
+                <p style={{ color: 'var(--text-secondary)', margin: 0, lineHeight: 1.6 }}>
+                    Teachers enter marks in their dashboard. Assessments are created automatically when courses are assigned and students enroll.
+                </p>
+                <ul style={{ margin: '10px 0 0', paddingLeft: '20px', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
+                    <li><strong>Publish Results</strong> — compute semester GPAs and release them to students.</li>
+                    <li><strong>Marks Requests</strong> — approve when a teacher needs to fix marks after submission.</li>
+                </ul>
+            </div>
 
             <div className="application-tabs">
-                <button className={`app-tab ${activeTab === 'exams' ? 'active' : ''}`} onClick={() => { setActiveTab('exams'); setPage(1); }}>Examinations</button>
-                <button className={`app-tab ${activeTab === 'results' ? 'active' : ''}`} onClick={() => { setActiveTab('results'); setPage(1); }}>Results</button>
+                <button className={`app-tab ${activeTab === 'results' ? 'active' : ''}`} onClick={() => { setActiveTab('results'); setPage(1); }}>Publish Results</button>
                 <button className={`app-tab ${activeTab === 'marks-edit' ? 'active' : ''}`} onClick={() => { setActiveTab('marks-edit'); setPage(1); }}>
-                    Marks Edit {((marksEditRequests.length + offeringEditRequests.length) > 0) && `(${marksEditRequests.length + offeringEditRequests.length})`}
+                    Marks Requests {((marksEditRequests.length + offeringEditRequests.length) > 0) && `(${marksEditRequests.length + offeringEditRequests.length})`}
                 </button>
             </div>
 
@@ -379,34 +210,6 @@ const ExaminationsListingPage = () => {
                     <div className="table-search search-bar" style={{ maxWidth: 360 }}>
                         <input type="text" placeholder="Search..." className="search-input" value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} />
                     </div>
-                    {activeTab === 'exams' && (
-                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                            <select
-                                className="field-input field-select"
-                                value={filterSemesterId}
-                                onChange={e => setFilterSemesterId(e.target.value)}
-                            >
-                                {semesters.map(s => (
-                                    <option key={s.semester_id} value={s.semester_id}>
-                                        {s.semester_name}{s.is_current ? ' (Current)' : ''}
-                                    </option>
-                                ))}
-                            </select>
-                            <button
-                                className="btn-primary"
-                                onClick={handleInitializeAssessments}
-                                disabled={initializing}
-                            >
-                                {initializing ? 'Initializing...' : 'Initialize Semester'}
-                            </button>
-                            <button className="btn-secondary" onClick={() => setShowBulkScheduleModal(true)}>
-                                Schedule Mid/Final
-                            </button>
-                            <button className="btn-secondary" onClick={() => setShowCustomModal(true)} style={{ fontSize: '0.85rem' }}>
-                                + Custom Assessment
-                            </button>
-                        </div>
-                    )}
                     {activeTab === 'results' && (
                         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                             <select className="field-input field-select" value={genSemesterId} onChange={e => setGenSemesterId(e.target.value)}>
@@ -434,28 +237,7 @@ const ExaminationsListingPage = () => {
                     )}
                 </div>
                 <div className="data-table-wrapper">
-                    {activeTab === 'exams' ? (
-                        <table className="data-table">
-                            <thead><tr><th>Sr#</th><th>Exam Name</th><th>Course</th><th>Type</th><th>Total Marks</th><th>Date</th><th>Actions</th></tr></thead>
-                            <tbody>
-                                {paginated.length === 0 ? (
-                                    <EmptyRow colSpan={7} icon={<FileTextIcon />} title="No examinations found" />
-                                ) : paginated.map((item, i) => (
-                                    <tr key={item.exam_id || i}>
-                                        <td>{(page - 1) * pageSize + i + 1}</td>
-                                        <td>{item.exam_name}</td>
-                                        <td>{item.course_code || '—'}</td>
-                                        <td>{item.exam_type_name || '—'}</td>
-                                        <td>{item.total_marks}</td>
-                                        <td>{formatDate(item.exam_date)}</td>
-                                        <td>
-                                            <button className="action-btn view-btn" onClick={() => openScheduleModal(item)}>Add Schedule</button>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    ) : activeTab === 'results' ? (
+                    {activeTab === 'results' ? (
                         <table className="data-table">
                             <thead><tr><th>Sr#</th><th>Student</th><th>Semester</th><th>CGPA</th><th>Status</th><th>Actions</th></tr></thead>
                             <tbody>
@@ -559,115 +341,9 @@ const ExaminationsListingPage = () => {
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
 
-            {showCustomModal && (
-                <ModalPortal isOpen={showCustomModal}>
-                <div className="modal-overlay" onClick={() => setShowCustomModal(false)}>
-                    <div className="glass-modal">
-                        <div className="modal-header"><h3>Add Custom Assessment</h3><button className="close-btn" onClick={() => setShowCustomModal(false)}><XIcon /></button></div>
-                        <div className="modal-body">
-                            <div className="field-group"><label className="field-label">Exam Name</label><input className="field-input" value={formData.exam_name} onChange={e => setFormData({ ...formData, exam_name: e.target.value })} /></div>
-                            <div className="field-group">
-                                <label className="field-label">Course Assignment</label>
-                                <select className="field-input field-select" value={formData.offering} onChange={e => setFormData({ ...formData, offering: e.target.value })}>
-                                    <option value="">Select course</option>
-                                    {sections.map(s => (
-                                        <option key={s.offering_id || s.section_id} value={s.offering_id || s.section_id}>{s.course_code} — {s.faculty_name || 'No teacher'}</option>
-                                    ))}
-                                </select>
-                            </div>
-                            <div className="field-group">
-                                <label className="field-label">Exam Type</label>
-                                <select className="field-input field-select" value={formData.exam_type} onChange={e => setFormData({ ...formData, exam_type: e.target.value })}>
-                                    <option value="">Select exam type</option>
-                                    {examTypes.map(t => (
-                                        <option key={t.exam_type_id} value={t.exam_type_id}>{t.type_name} ({t.weightage_percentage}%)</option>
-                                    ))}
-                                </select>
-                            </div>
-                            <div className="two-column-grid">
-                                <div className="field-group"><label className="field-label">Exam Date</label><input type="date" className="field-input" value={formData.exam_date} onChange={e => setFormData({ ...formData, exam_date: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">Duration (min)</label><input type="number" className="field-input" value={formData.duration_minutes} onChange={e => setFormData({ ...formData, duration_minutes: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">Total Marks</label><input type="number" className="field-input" value={formData.total_marks} onChange={e => setFormData({ ...formData, total_marks: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">Passing Marks</label><input type="number" className="field-input" value={formData.passing_marks} onChange={e => setFormData({ ...formData, passing_marks: e.target.value })} /></div>
-                            </div>
-                        </div>
-                        <div className="modal-footer">
-                            <button className="btn-secondary" onClick={() => setShowCustomModal(false)}>Cancel</button>
-                            <button className="btn-primary" onClick={handleSubmit} disabled={submitting}>{submitting ? 'Saving...' : 'Save'}</button>
-                        </div>
-                    </div>
-                </div>
-                </ModalPortal>
-            )}
-
-            {showBulkScheduleModal && (
-                <ModalPortal isOpen={showBulkScheduleModal}>
-                <div className="modal-overlay" onClick={() => setShowBulkScheduleModal(false)}>
-                    <div className="glass-modal" style={{ maxWidth: 560 }}>
-                        <div className="modal-header">
-                            <h3>Bulk Schedule — Mid &amp; Final Exams</h3>
-                            <button className="close-btn" onClick={() => setShowBulkScheduleModal(false)}><XIcon /></button>
-                        </div>
-                        <div className="modal-body">
-                            <p style={{ color: 'var(--text-secondary)', marginBottom: 16 }}>
-                                Applies the same room and time to all Mid Term and Final Term exams in {setupStatus?.semester_name || 'this semester'}.
-                            </p>
-                            <h4 style={{ marginBottom: 8 }}>Mid Term</h4>
-                            <div className="two-column-grid">
-                                <div className="field-group"><label className="field-label">Date</label><input type="date" className="field-input" value={bulkScheduleForm.mid_exam_date} onChange={e => setBulkScheduleForm({ ...bulkScheduleForm, mid_exam_date: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">Room</label><input className="field-input" value={bulkScheduleForm.mid_room} onChange={e => setBulkScheduleForm({ ...bulkScheduleForm, mid_room: e.target.value })} placeholder="A-101" /></div>
-                                <div className="field-group"><label className="field-label">Start</label><input type="time" className="field-input" value={bulkScheduleForm.mid_start_time} onChange={e => setBulkScheduleForm({ ...bulkScheduleForm, mid_start_time: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">End</label><input type="time" className="field-input" value={bulkScheduleForm.mid_end_time} onChange={e => setBulkScheduleForm({ ...bulkScheduleForm, mid_end_time: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">Building</label><input className="field-input" value={bulkScheduleForm.mid_building} onChange={e => setBulkScheduleForm({ ...bulkScheduleForm, mid_building: e.target.value })} /></div>
-                            </div>
-                            <h4 style={{ margin: '16px 0 8px' }}>Final Term</h4>
-                            <div className="two-column-grid">
-                                <div className="field-group"><label className="field-label">Date</label><input type="date" className="field-input" value={bulkScheduleForm.final_exam_date} onChange={e => setBulkScheduleForm({ ...bulkScheduleForm, final_exam_date: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">Room</label><input className="field-input" value={bulkScheduleForm.final_room} onChange={e => setBulkScheduleForm({ ...bulkScheduleForm, final_room: e.target.value })} placeholder="Hall-A" /></div>
-                                <div className="field-group"><label className="field-label">Start</label><input type="time" className="field-input" value={bulkScheduleForm.final_start_time} onChange={e => setBulkScheduleForm({ ...bulkScheduleForm, final_start_time: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">End</label><input type="time" className="field-input" value={bulkScheduleForm.final_end_time} onChange={e => setBulkScheduleForm({ ...bulkScheduleForm, final_end_time: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">Building</label><input className="field-input" value={bulkScheduleForm.final_building} onChange={e => setBulkScheduleForm({ ...bulkScheduleForm, final_building: e.target.value })} /></div>
-                            </div>
-                        </div>
-                        <div className="modal-footer">
-                            <button className="btn-secondary" onClick={() => setShowBulkScheduleModal(false)}>Cancel</button>
-                            <button className="btn-primary" onClick={handleBulkSchedule} disabled={submitting}>{submitting ? 'Scheduling...' : 'Apply to All'}</button>
-                        </div>
-                    </div>
-                </div>
-                </ModalPortal>
-            )}
-
-            {showScheduleModal && selectedExam && (
-                <ModalPortal isOpen={showScheduleModal}>
-                <div className="modal-overlay" onClick={() => setShowScheduleModal(false)}>
-                    <div className="glass-modal">
-                        <div className="modal-header">
-                            <h3>Exam Schedule — {selectedExam.exam_name}</h3>
-                            <button className="close-btn" onClick={() => setShowScheduleModal(false)}><XIcon /></button>
-                        </div>
-                        <div className="modal-body">
-                            <div className="two-column-grid">
-                                <div className="field-group"><label className="field-label">Exam Date</label><input type="date" className="field-input" value={scheduleForm.exam_date} onChange={e => setScheduleForm({ ...scheduleForm, exam_date: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">Room Number</label><input className="field-input" value={scheduleForm.room_number} onChange={e => setScheduleForm({ ...scheduleForm, room_number: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">Start Time</label><input type="time" className="field-input" value={scheduleForm.start_time} onChange={e => setScheduleForm({ ...scheduleForm, start_time: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">End Time</label><input type="time" className="field-input" value={scheduleForm.end_time} onChange={e => setScheduleForm({ ...scheduleForm, end_time: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">Duration (minutes)</label><input type="number" className="field-input" value={scheduleForm.duration_minutes} onChange={e => setScheduleForm({ ...scheduleForm, duration_minutes: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">Building</label><input className="field-input" value={scheduleForm.building_name} onChange={e => setScheduleForm({ ...scheduleForm, building_name: e.target.value })} /></div>
-                                <div className="field-group"><label className="field-label">Student Count</label><input type="number" className="field-input" value={scheduleForm.student_count} onChange={e => setScheduleForm({ ...scheduleForm, student_count: e.target.value })} /></div>
-                            </div>
-                        </div>
-                        <div className="modal-footer">
-                            <button className="btn-secondary" onClick={() => setShowScheduleModal(false)}>Cancel</button>
-                            <button className="btn-primary" onClick={handleScheduleSubmit} disabled={submitting}>{submitting ? 'Saving...' : 'Save Schedule'}</button>
-                        </div>
-                    </div>
-                </div>
-                </ModalPortal>
-            )}
-
-            {reviewModal && (
-                <ModalPortal isOpen={!!reviewModal}>
+            <ModalPortal
+                isOpen={!!reviewModal}
+                render={() => (
                 <div className="modal-overlay" onClick={() => setReviewModal(null)}>
                     <div className="glass-modal">
                         <div className="modal-header">
@@ -717,11 +393,12 @@ const ExaminationsListingPage = () => {
                         </div>
                     </div>
                 </div>
-                </ModalPortal>
-            )}
+                )}
+            />
 
-            {promotionSummary && (
-                <ModalPortal isOpen={!!promotionSummary}>
+            <ModalPortal
+                isOpen={!!promotionSummary}
+                render={() => (
                 <div className="modal-overlay" onClick={() => setPromotionSummary(null)}>
                     <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 640 }}>
                         <div className="modal-header">
@@ -799,8 +476,8 @@ const ExaminationsListingPage = () => {
                         </div>
                     </div>
                 </div>
-                </ModalPortal>
-            )}
+                )}
+            />
         </div>
     );
 };

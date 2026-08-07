@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { apiPost } from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
 import { listDepartments, listPrograms } from '../../../services/academicsService';
-import { listUnassignedProgramCourses } from '../../../services/facultyService';
+import { listDesignations, listUnassignedProgramCourses } from '../../../services/facultyService';
 import { normalizeList } from '../../../services/api';
 import { PageHeader, useToast } from '../../shared/helpers';
 import { ShieldIcon, MailIcon, EyeIcon, EyeOffIcon } from '../../Icons';
@@ -15,6 +15,7 @@ const CredentialsPage = () => {
     const [departments, setDepartments] = useState([]);
     const [programs, setPrograms] = useState([]);
     const [courses, setCourses] = useState([]);
+    const [designations, setDesignations] = useState([]);
 
     const [formData, setFormData] = useState({
         email: '',
@@ -26,11 +27,13 @@ const CredentialsPage = () => {
         office_floor: '',
         office_hours: '',
         employment_type: 'permanent',
+        designation_id: '',
     });
 
     useEffect(() => {
         if (!token) return;
         listDepartments(token).then(d => setDepartments(normalizeList(d))).catch(console.error);
+        listDesignations(token).then(d => setDesignations(normalizeList(d))).catch(console.error);
     }, [token]);
 
     useEffect(() => {
@@ -87,12 +90,13 @@ const CredentialsPage = () => {
                 payload.office_hours = formData.office_hours;
                 payload.employment_type = formData.employment_type;
                 payload.course_id = formData.course_id;
+                if (formData.designation_id) payload.designation_id = formData.designation_id;
             }
             const res = await apiPost('/admin/create-credentials/', payload, token);
             showToast(res.message || 'Credentials created successfully!');
             setFormData({
                 email: '', password: '', user_type: 'teacher', department_id: '', program_id: '', course_id: '',
-                office_floor: '', office_hours: '', employment_type: 'permanent',
+                office_floor: '', office_hours: '', employment_type: 'permanent', designation_id: '',
             });
         } catch (error) {
             alert(error.response?.data?.error || 'Failed to create credentials');
@@ -174,6 +178,15 @@ const CredentialsPage = () => {
                                     <option key={c.course_id} value={c.course_id}>
                                         {c.course_code} — {c.course_name} (Sem {c.semester_number})
                                     </option>
+                                ))}
+                            </select>
+                        </div>
+                        <div className="field-group" style={{ marginBottom: '16px' }}>
+                            <label className="field-label">Designation</label>
+                            <select name="designation_id" className="field-input field-select" value={formData.designation_id} onChange={handleChange}>
+                                <option value="">Select designation</option>
+                                {designations.map(d => (
+                                    <option key={d.designation_id} value={d.designation_id}>{d.designation_title}</option>
                                 ))}
                             </select>
                         </div>

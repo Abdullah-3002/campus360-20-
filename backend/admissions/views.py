@@ -6,7 +6,7 @@ from django.db import transaction
 from django.db.models import Q, Exists, OuterRef
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
@@ -20,14 +20,16 @@ from fees.models import FeeStructure, Challan
 from notifications.models import NotificationType, Notification
 from .models import (
     Applicant, AcademicRecord, AdmissionApplication, ProgramPreference, 
-    ApplicantDocument, AdmissionDecision, AdmissionLog
+    ApplicantDocument, AdmissionDecision, AdmissionLog, AdmissionSettings,
 ) 
 from .serializers import (
     ApplicantSerializer, AcademicRecordSerializer,
     AdmissionApplicationSerializer, ApplicantDocumentSerializer,
     AdmissionDecisionSerializer, AdmissionProgramSerializer,
     AdminApplicationListSerializer, AdminApplicationDetailSerializer,
+    AdmissionSettingsSerializer,
 )
+from .settings_utils import get_admission_settings
 from django.core.files.storage import default_storage
 from django.core.files.base import ContentFile
 import os
@@ -48,14 +50,12 @@ LOCKED_APPLICATION_STATUSES = {
 
 REQUIRED_PERSONAL_DOCS = {'cnic_front', 'cnic_back', 'domicile', 'photograph'}
 MIN_DOCUMENT_SIZE = 1024  # 1 KB minimum to reject blank files
-ADMISSION_CHALLAN_AMOUNT = 2000  # fallback if program fee not set
+ADMISSION_FEE_AMOUNT = Decimal('15000')
 
 
 def _program_admission_fee(program):
-    fee = program.fee_per_semester
-    if fee and fee > 0:
-        return Decimal(str(fee))
-    return Decimal(str(ADMISSION_CHALLAN_AMOUNT))
+    """Fixed admission fee for new applicants (not semester fee)."""
+    return ADMISSION_FEE_AMOUNT
 
 
 def _applicant_has_submitted_application(applicant):
@@ -199,17 +199,17 @@ ACADEMIC_DOC_TYPES = {
 
 
 def _validate_academic_documents(applicant):
-    """Both matric and inter must have marksheet + certificate uploaded."""
+    """Matric and inter each need at least one document (marksheet or certificate)."""
     uploaded = set(
         ApplicantDocument.objects.filter(applicant=applicant).values_list('document_type', flat=True)
     )
     missing_labels = []
+    level_labels = {'matric': 'Matric', 'inter': 'Intermediate'}
     for level, doc_types in ACADEMIC_DOC_TYPES.items():
-        for doc_type in doc_types:
-            if doc_type not in uploaded:
-                missing_labels.append(doc_type.replace('_', ' ').title())
+        if not any(doc_type in uploaded for doc_type in doc_types):
+            missing_labels.append(level_labels.get(level, level.title()))
     if missing_labels:
-        return False, f"Missing academic documents: {', '.join(missing_labels)}"
+        return False, f"Upload at least one document for: {', '.join(missing_labels)}"
     return True, ''
 
 
@@ -281,9 +281,6 @@ def _auto_enroll_student(student, program, performed_by):
         if not offering:
             continue
         if CourseRegistration.objects.filter(enrollment=enrollment, course=pc.course).exists():
-            continue
-        if offering.enrolled_count >= offering.max_capacity:
-            warnings.append(f'Course full for {pc.course.course_code}')
             continue
 
         CourseRegistration.objects.create(
@@ -507,18 +504,17 @@ def add_academic_record(request):
         return _locked_response()
 
     level = request.data.get('qualification_level')
-    required_docs = {
+    doc_groups = {
         'matric': ['matric_marksheet', 'matric_certificate'],
         'inter': ['inter_marksheet', 'inter_certificate'],
-    }.get(level, [])
-    if required_docs:
+    }
+    if level in doc_groups:
         uploaded = set(
             ApplicantDocument.objects.filter(applicant=applicant).values_list('document_type', flat=True)
         )
-        missing = [d for d in required_docs if d not in uploaded]
-        if missing:
+        if not any(d in uploaded for d in doc_groups[level]):
             return Response(
-                {'error': 'Upload marksheet and certificate for this qualification before saving the record.'},
+                {'error': 'Upload a marksheet or certificate for this qualification before saving.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -565,6 +561,13 @@ def admission_application(request):
         applicant = Applicant.objects.get(user=request.user)
     except Applicant.DoesNotExist:
         return Response({'error': 'Complete your profile first.'}, status=400)
+
+    from .settings_utils import is_admissions_open
+    if not is_admissions_open():
+        return Response(
+            {'error': 'Admissions are currently closed. Application submission is not available.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
 
     if AdmissionApplication.objects.filter(applicant=applicant).exists():
         return Response(
@@ -878,6 +881,12 @@ def download_admission_challan(request):
     if not application:
         return Response({'error': 'No pending admission challan found.'}, status=status.HTTP_404_NOT_FOUND)
 
+    if application.challan_paid:
+        return Response(
+            {'error': 'Challan has already been paid. Download is no longer available.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
     payload = build_challan_payload(application, applicant)
     fmt = request.query_params.get('format', 'pdf').lower()
 
@@ -1006,6 +1015,34 @@ def delete_academic_record(request, record_id):
 
 
 # ── Admin endpoints ───────────────────────────────────────────────────────────
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def admission_settings_status(request):
+    settings = get_admission_settings()
+    return Response(AdmissionSettingsSerializer(settings).data)
+
+
+@api_view(['GET', 'PATCH'])
+@permission_classes([IsAuthenticated, require_permission('admissions.view_application')])
+def admin_admission_settings(request):
+    settings = get_admission_settings()
+    if request.method == 'GET':
+        return Response(AdmissionSettingsSerializer(settings).data)
+
+    serializer = AdmissionSettingsSerializer(settings, data=request.data, partial=True)
+    if serializer.is_valid():
+        serializer.save()
+        log_audit(
+            request,
+            'update_admission_settings',
+            'admission_settings',
+            settings.settings_id,
+            new_value=serializer.data,
+        )
+        return Response(serializer.data)
+    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated, require_permission('admissions.view_application')])
@@ -1218,6 +1255,22 @@ def admin_verify_document(request, application_id, doc_id):
     except (AdmissionApplication.DoesNotExist, ApplicantDocument.DoesNotExist):
         return Response({'error': 'Document or application not found.'}, status=status.HTTP_404_NOT_FOUND)
 
+    doc_level_map = {
+        'matric_marksheet': 'matric', 'matric_certificate': 'matric',
+        'inter_marksheet': 'inter', 'inter_certificate': 'inter',
+    }
+    required_level = doc_level_map.get(document.document_type)
+    if required_level:
+        has_record = application.applicant.academic_records.filter(
+            qualification_level=required_level,
+        ).exists()
+        if not has_record:
+            return Response(
+                {'error': f'Cannot verify document — no {required_level} academic record on file. '
+                          'Applicant must save matching academic details first.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
     document.is_verified = True
     document.verified_at = timezone.now()
     document.verified_by = request.user
@@ -1276,89 +1329,3 @@ def admin_review_challan(request, application_id):
     _log(application, 'challan_rejected', request.user, prev, 'challan_pending', request,
          remarks=remarks or 'Paid challan rejected. Applicant must re-upload.')
     return Response({'message': 'Challan rejected. Applicant must upload a valid paid challan.'})
-
-
-@api_view(['POST'])
-@permission_classes([IsAuthenticated, require_permission('admissions.decide_application')])
-def confirm_student_registration(request, application_id):
-    """
-    Admin confirms registration after approval.
-    This is the point where the applicant becomes a student.
-    Three things happen atomically:
-    1. Student record is created
-    2. StudentProfile is created (with copied details from Applicant profile)
-    3. user_type changes from applicant to student
-    """
-    try:
-        application = AdmissionApplication.objects.select_related(
-            'applicant', 'applicant__user', 'program'
-        ).get(id=application_id)
-    except AdmissionApplication.DoesNotExist:
-        return Response({'error': 'Application not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-    if application.status != 'approved':
-        return Response(
-            {'error': 'Only approved applications can be confirmed.'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    # Double check document verification
-    applicant_docs = ApplicantDocument.objects.filter(applicant=application.applicant)
-    if applicant_docs.filter(is_verified=False).exists():
-        return Response(
-            {'error': 'Cannot confirm registration. All documents must be verified first.'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    applicant = application.applicant
-    user = applicant.user
-
-    if Student.objects.filter(user=user).exists():
-        return Response({'error': 'Student record already exists for this user.'}, status=status.HTTP_400_BAD_REQUEST)
-
-    batch_year = timezone.now().year
-
-    with transaction.atomic():
-        existing_count = Student.objects.select_for_update().filter(
-            program=application.program,
-            batch_year=batch_year
-        ).count()
-        
-        registration_number = f"{application.program.program_code}-{batch_year}-{str(existing_count + 1).zfill(4)}"
-
-        student = Student.objects.create(
-            user=user,
-            applicant=applicant,
-            program=application.program,
-            registration_number=registration_number,
-            batch_year=batch_year,
-            admission_date=timezone.now().date(),
-        )
-        
-        # Populate StudentProfile copying from Applicant profile details
-        StudentProfile.objects.create(
-            student=student,
-            guardian_name=applicant.guardian_name,
-            guardian_cnic=applicant.guardian_cnic,
-            guardian_phone=applicant.phone,
-            residential_address=applicant.perm_address,
-            permanent_address=applicant.perm_address,
-            permanent_address_same_as_residential=True,
-        )
-        
-        user.user_type = 'student'
-        user.save(update_fields=['user_type'])
-        _sync_user_role(user, 'student', assigned_by=request.user)
-        application.status = 'registered'
-        application.save(update_fields=['status'])
-        enroll_result = _auto_enroll_student(student, application.program, request.user)
-        _log(application, 'registered', request.user, 'approved', 'registered', request,
-             remarks='Student record created. Registration confirmed.')
-
-    return Response({
-        'message': 'Student registration confirmed.',
-        'registration_number': student.registration_number,
-        'student_id': student.student_id,
-        'enrolled_courses': enroll_result['enrolled_courses'],
-        'warnings': enroll_result['warnings'],
-    }, status=status.HTTP_201_CREATED)

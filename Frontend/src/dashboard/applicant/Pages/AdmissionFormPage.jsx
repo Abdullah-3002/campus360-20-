@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../../context/AuthContext'; 
-import { submitApplication, getMyApplications, getAdmissionPrograms } from '../../../services/admissionService';
+import { submitApplication, getMyApplications, getAdmissionPrograms, getPublicAdmissionSettings } from '../../../services/admissionService';
 import { saveFormDraft, loadFormDraft, clearFormDraft } from '../../../utils/formDraft';
 import { PlusIcon, TrashIcon, XIcon, CheckIcon, InfoIcon } from '../../Icons';
 
@@ -17,12 +17,19 @@ const AdmissionFormPage = ({ onCancel, onSubmitted, editApplicationId = null, ha
     const [submitting, setSubmitting] = useState(false);
     const [loading, setLoading] = useState(false);
     const [formErrors, setFormErrors] = useState({});
+    const [admissionsOpen, setAdmissionsOpen] = useState(true);
     const { token, user } = useAuth();
 
     const [formData, setFormData] = useState({
         program: '',
         preference: ''
     });
+
+    useEffect(() => {
+        getPublicAdmissionSettings()
+            .then((data) => setAdmissionsOpen(data?.is_open !== false))
+            .catch(() => setAdmissionsOpen(true));
+    }, []);
 
     useEffect(() => {
         const loadPrograms = async () => {
@@ -159,6 +166,10 @@ const AdmissionFormPage = ({ onCancel, onSubmitted, editApplicationId = null, ha
     };
 
     const handleSubmitApplication = async () => {
+        if (!admissionsOpen) {
+            alert('Admissions are currently closed. Application submission is not available.');
+            return;
+        }
         if (!validateForm()) {
             return;
         }
@@ -244,6 +255,11 @@ const AdmissionFormPage = ({ onCancel, onSubmitted, editApplicationId = null, ha
             </div>
 
             <div className="form-card fade-in">
+                {!admissionsOpen && (
+                    <div style={{ marginBottom: 20, padding: '14px 16px', background: '#fef3c7', borderRadius: 8, color: '#92400e' }}>
+                        <strong>Admissions Closed</strong> — You can review your profile and documents, but new applications cannot be submitted while the admission window is closed.
+                    </div>
+                )}
                 <div className="info-banner" style={{ marginBottom: '20px' }}>
                     <InfoIcon />
                     <div>
@@ -362,7 +378,7 @@ const AdmissionFormPage = ({ onCancel, onSubmitted, editApplicationId = null, ha
                     <div className="form-actions" style={{ marginTop: '20px' }}>
                         <button 
                             className="btn-save" 
-                            disabled={preferences.length === 0 || submitting}
+                            disabled={!admissionsOpen || preferences.length === 0 || submitting}
                             onClick={handleSubmitApplication}
                         >
                             {submitting ? 'Submitting...' : 'Submit Application'}

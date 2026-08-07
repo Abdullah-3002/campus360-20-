@@ -41,6 +41,7 @@ def enroll_student_for_semester(student, target_semester, performed_by=None) -> 
     """
     Enroll student in curriculum courses for their current_semester number.
     Failed courses require admin-approved repeat requests (not auto-enrolled).
+    If semester fee is unpaid, promotion stands but course registration is blocked.
     """
     from students.models import Student
 
@@ -56,6 +57,15 @@ def enroll_student_for_semester(student, target_semester, performed_by=None) -> 
         semester=target_semester,
         defaults={'status': 'enrolled'},
     )
+
+    if not _semester_fee_paid(student, target_semester):
+        _ensure_semester_challan(student, program, target_semester, sem_num, performed_by)
+        return {
+            'enrolled_courses': [],
+            'warnings': ['Registration blocked — outstanding semester fee. Contact the Finance Office.'],
+            'blocked_courses': [],
+            'registration_blocked': True,
+        }
 
     enrolled = []
     warnings = []
@@ -82,9 +92,6 @@ def enroll_student_for_semester(student, target_semester, performed_by=None) -> 
             pc.course, program, target_semester, student, warnings,
         )
         if not offering:
-            continue
-        if offering.enrolled_count >= offering.max_capacity:
-            warnings.append(f'Offering full for {pc.course.course_code}')
             continue
         CourseRegistration.objects.create(
             enrollment=enrollment,
@@ -171,13 +178,6 @@ def promote_student_after_published_result(student, completed_semester, performe
     if result.status == 'fail':
         return {'promoted': False, 'reason': 'Student failed semester; manual review required.'}
 
-    if not _semester_fee_paid(student, completed_semester):
-        return {
-            'promoted': False,
-            'reason': 'Semester fee not paid. Student must pay fees before promotion.',
-            'fee_blocked': True,
-        }
-
     next_sem_num = student.current_semester + 1
     max_sem = ProgramCourse.objects.filter(program=student.program).order_by(
         '-semester_number',
@@ -214,6 +214,7 @@ def promote_student_after_published_result(student, completed_semester, performe
     return {
         'promoted': True,
         'current_semester': next_sem_num,
+        'registration_blocked': enroll_stats.get('registration_blocked', False),
         **enroll_stats,
     }
 

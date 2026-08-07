@@ -5,10 +5,11 @@ import { myFinalGrades, myResults } from '../../../services/examinationsService'
 import { myAttendanceSummary, submitLeave, myLeaves, deleteLeave } from '../../../services/attendanceService';
 import { myChallans, downloadMyChallan } from '../../../services/feesService';
 import { getMyStudentProfile, updateMyStudentProfile } from '../../../services/studentsService';
-import { myComplaints, submitComplaint, listCategories, deleteComplaint, getComplaint, submitFeedback } from '../../../services/complaintsService';
+import { myComplaints, submitComplaint, listCategories, deleteComplaint, getComplaint, submitFeedback, getComplaintThread } from '../../../services/complaintsService';
 import { listNotifications, markNotificationRead, listAnnouncements } from '../../../services/notificationsService';
 import { normalizeList } from '../../../services/api';
 import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass } from '../../shared/helpers';
+import ModalPortal from '../../shared/ModalPortal';
 import { PlusIcon, BookIcon, FileIcon, BellIcon, XIcon, TrashIcon } from '../../Icons';
 
 export const MyEnrollmentsPage = () => {
@@ -427,6 +428,7 @@ export const MyComplaintsPage = () => {
     const [loading, setLoading] = useState(true);
     const [showModal, setShowModal] = useState(false);
     const [selectedComplaint, setSelectedComplaint] = useState(null);
+    const [complaintThread, setComplaintThread] = useState(null);
     const [feedbackForm, setFeedbackForm] = useState({ rating: 5, comments: '' });
     const [formData, setFormData] = useState({ subject: '', description: '', category: '' });
     const load = () => myComplaints(token).then(d => setItems(normalizeList(d)));
@@ -452,10 +454,15 @@ export const MyComplaintsPage = () => {
 
     const handleView = async (item) => {
         try {
-            const detail = await getComplaint(item.complaint_id, token);
+            const [detail, thread] = await Promise.all([
+                getComplaint(item.complaint_id, token),
+                getComplaintThread(item.complaint_id, token).catch(() => null),
+            ]);
             setSelectedComplaint(detail);
+            setComplaintThread(thread);
         } catch {
             setSelectedComplaint(item);
+            setComplaintThread(null);
         }
     };
 
@@ -513,33 +520,49 @@ export const MyComplaintsPage = () => {
                 </div>
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
-            {selectedComplaint && (
-                <div className="modal-overlay"><div className="glass-modal">
-                    <div className="modal-header"><h3>{selectedComplaint.subject}</h3><button className="close-btn" onClick={() => setSelectedComplaint(null)}><XIcon /></button></div>
+            <ModalPortal
+                isOpen={!!selectedComplaint}
+                render={() => (
+                <div className="modal-overlay" onClick={() => { setSelectedComplaint(null); setComplaintThread(null); }}>
+                <div className="glass-modal glass-modal-lg" onClick={e => e.stopPropagation()}>
+                    <div className="modal-header"><h3>{selectedComplaint.subject}</h3><button type="button" className="close-btn" onClick={() => { setSelectedComplaint(null); setComplaintThread(null); }}><XIcon /></button></div>
                     <div className="modal-body">
                         <p><strong>Status:</strong> {selectedComplaint.status === 'in_progress' ? 'Under Review' : selectedComplaint.status}</p>
                         <p style={{ marginTop: '12px' }}><strong>Your Message:</strong></p>
                         <p style={{ color: 'var(--text-secondary)' }}>{selectedComplaint.description}</p>
-                        {selectedComplaint.admin_response && (
+                        {(complaintThread?.messages || []).length > 0 && (
+                            <div style={{ marginTop: 16 }}>
+                                <p><strong>Messages</strong></p>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+                                    {(complaintThread.messages || []).map(msg => (
+                                        <div key={msg.message_id} style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--bg-secondary)', border: '1px solid var(--border-medium)' }}>
+                                            <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>{msg.sender_username || 'User'} <span style={{ fontWeight: 400, color: 'var(--text-secondary)', fontSize: '0.75rem' }}>{formatDate(msg.sent_at)}</span></div>
+                                            <div>{msg.message_text}</div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        {selectedComplaint.admin_response && !(complaintThread?.messages || []).some(m => m.message_text === selectedComplaint.admin_response) && (
                             <>
                                 <p style={{ marginTop: '16px' }}><strong>Admin Response:</strong></p>
                                 <p style={{ color: 'var(--text-secondary)', padding: '12px', background: 'var(--bg-secondary)', borderRadius: '8px' }}>{selectedComplaint.admin_response}</p>
                             </>
                         )}
-                        {['resolved', 'closed'].includes(selectedComplaint.status) && (
+                        {['resolved', 'rejected', 'closed'].includes(selectedComplaint.status) && (
                             <div style={{ marginTop: 16 }}>
                                 <p><strong>Rate this resolution</strong></p>
                                 <div className="field-group">
                                     <label className="field-label">Rating (1–5)</label>
-                                    <input type="number" min={1} max={5} className="field-input" style={{ maxWidth: 80 }} value={feedbackForm.rating} onChange={e => setFeedbackForm({ ...feedbackForm, rating: parseInt(e.target.value, 10) })} />
+                                    <input type="number" min={1} max={5} className="field-input" style={{ maxWidth: 80 }} value={feedbackForm.rating} onChange={e => setFeedbackForm({ ...feedbackForm, rating: parseInt(e.target.value, 10) || 5 })} />
                                 </div>
                                 <div className="field-group">
                                     <label className="field-label">Comments</label>
                                     <textarea className="field-input field-textarea" value={feedbackForm.comments} onChange={e => setFeedbackForm({ ...feedbackForm, comments: e.target.value })} />
                                 </div>
-                                <button className="btn-primary" onClick={async () => {
+                                <button type="button" className="btn-primary" onClick={async () => {
                                     try {
-                                        await submitFeedback(selectedComplaint.complaint_id, feedbackForm, token);
+                                        await submitFeedback(selectedComplaint.complaint_id, { rating: feedbackForm.rating, comments: feedbackForm.comments }, token);
                                         showToast('Feedback submitted');
                                     } catch (e) { alert(e.response?.data?.error || 'Failed to submit feedback'); }
                                 }}>Submit Feedback</button>
@@ -547,9 +570,11 @@ export const MyComplaintsPage = () => {
                         )}
                     </div>
                 </div></div>
-            )}
-            {showModal && (
-                <div className="modal-overlay"><div className="glass-modal">
+                )}
+            />
+
+            <ModalPortal isOpen={showModal} render={() => (
+                <div className="modal-overlay" onClick={() => setShowModal(false)}><div className="glass-modal" onClick={e => e.stopPropagation()}>
                     <div className="modal-header"><h3>Submit Complaint</h3><button className="close-btn" onClick={() => setShowModal(false)}><XIcon /></button></div>
                     <div className="modal-body">
                         <div className="field-group"><label className="field-label">Subject</label><input className="field-input" value={formData.subject} onChange={e => setFormData({ ...formData, subject: e.target.value })} /></div>
@@ -570,7 +595,7 @@ export const MyComplaintsPage = () => {
                     </div>
                     <div className="modal-footer"><button className="btn-secondary" onClick={() => setShowModal(false)}>Cancel</button><button className="btn-primary" onClick={handleSubmit}>Submit</button></div>
                 </div></div>
-            )}
+            )} />
         </div>
     );
 };
@@ -579,9 +604,17 @@ export const MyNotificationsPage = () => {
     const { token } = useAuth();
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [selected, setSelected] = useState(null);
     const load = () => listNotifications(token).then(d => setItems(normalizeList(d)));
     useEffect(() => { if (token) load().finally(() => setLoading(false)); }, [token]);
-    const { paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['title']);
+    const { paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['title', 'message']);
+    const openNotification = async (item) => {
+        setSelected(item);
+        if (!item.is_read) {
+            await markNotificationRead(item.notification_id, token).catch(() => {});
+            load();
+        }
+    };
     if (loading) return <LoadingSpinner />;
     return (
         <div className="page-container fade-in">
@@ -589,17 +622,33 @@ export const MyNotificationsPage = () => {
             <div className="form-card">
                 <div className="data-table-wrapper">
                     <table className="data-table">
-                        <thead><tr><th>Sr#</th><th>Title</th><th>Date</th><th>Read</th><th>Action</th></tr></thead>
+                        <thead><tr><th>Sr#</th><th>Title</th><th>Preview</th><th>Date</th><th>Read</th></tr></thead>
                         <tbody>
                             {paginated.length === 0 ? <EmptyRow colSpan={5} icon={<BellIcon size={20} />} title="No notifications" /> : paginated.map((item, i) => (
-                                <tr key={i}><td>{(page-1)*pageSize+i+1}</td><td>{item.title || item.subject || '—'}</td><td>{formatDate(item.created_at)}</td><td>{item.is_read ? 'Yes' : 'No'}</td>
-                                    <td>{!item.is_read && <button className="action-btn view-btn" onClick={() => markNotificationRead(item.notification_id, token).then(load)}>Mark Read</button>}</td></tr>
+                                <tr key={item.notification_id || i} style={{ cursor: 'pointer' }} onClick={() => openNotification(item)}>
+                                    <td>{(page-1)*pageSize+i+1}</td>
+                                    <td>{item.title || item.subject || '—'}</td>
+                                    <td>{(item.message || '').substring(0, 60)}{(item.message || '').length > 60 ? '...' : ''}</td>
+                                    <td>{formatDate(item.created_at)}</td>
+                                    <td>{item.is_read ? 'Yes' : 'No'}</td>
+                                </tr>
                             ))}
                         </tbody>
                     </table>
                 </div>
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
+            <ModalPortal isOpen={!!selected} render={() => (
+                <div className="modal-overlay" onClick={() => setSelected(null)}>
+                    <div className="glass-modal" onClick={e => e.stopPropagation()}>
+                        <div className="modal-header"><h3>{selected?.title || 'Notification'}</h3><button type="button" className="close-btn" onClick={() => setSelected(null)}><XIcon /></button></div>
+                        <div className="modal-body">
+                            <p style={{ color: 'var(--text-secondary)', marginBottom: 8 }}>{formatDate(selected?.created_at)}</p>
+                            <p style={{ whiteSpace: 'pre-wrap' }}>{selected?.message || '—'}</p>
+                        </div>
+                    </div>
+                </div>
+            )} />
         </div>
     );
 };
@@ -633,36 +682,66 @@ export const MyLeavesPage = () => {
     const { token } = useAuth();
     const { showToast, Toast } = useToast();
     const [items, setItems] = useState([]);
-    const [sections, setSections] = useState([]);
+    const [courseOptions, setCourseOptions] = useState([]);
     const [loading, setLoading] = useState(true);
     const [showModal, setShowModal] = useState(false);
-    const [form, setForm] = useState({ section: '', start_date: '', end_date: '', reason: '' });
+    const [form, setForm] = useState({ offering: '', start_date: '', end_date: '', reason: '' });
+    const todayStr = new Date().toISOString().split('T')[0];
+
+    const loadCourses = () => myEnrollments(token).then((d) => {
+        const enrollments = normalizeList(d);
+        const regs = enrollments.flatMap(e =>
+            (e.course_registrations || [])
+                .filter(r => r.status === 'registered' && r.offering)
+                .map(r => ({
+                    offering_id: r.offering,
+                    course_code: r.course_code,
+                    course_name: r.course_name,
+                    faculty_name: r.faculty_name,
+                    semester_name: e.semester_name,
+                }))
+        );
+        const seen = new Set();
+        const unique = regs.filter(r => {
+            if (seen.has(r.offering_id)) return false;
+            seen.add(r.offering_id);
+            return true;
+        });
+        setCourseOptions(unique);
+    }).catch(() => setCourseOptions([]));
 
     const load = () => myLeaves(token).then(d => setItems(normalizeList(d)));
     useEffect(() => {
         if (!token) return;
-        Promise.all([
-            load(),
-            myEnrollments(token).then(d => {
-                const flat = normalizeList(d).flatMap(e => (e.course_registrations || []).map(r => ({ ...r, semester_name: e.semester_name })));
-                setSections(flat.filter(r => r.offering_id || r.section_id));
-            }),
-        ]).finally(() => setLoading(false));
+        Promise.all([load(), loadCourses()]).finally(() => setLoading(false));
     }, [token]);
 
     const handleSubmit = async () => {
-        if (!form.section || !form.start_date || !form.end_date || !form.reason.trim()) {
-            alert('All fields are required.');
+        if (!form.offering || !form.start_date || !form.end_date || !form.reason.trim()) {
+            alert('Course, dates, and reason are required.');
+            return;
+        }
+        if (form.start_date < todayStr || form.end_date < todayStr) {
+            alert('Start and end dates cannot be before today.');
+            return;
+        }
+        if (form.end_date < form.start_date) {
+            alert('End date must be on or after start date.');
             return;
         }
         try {
-            await submitLeave({ section: parseInt(form.section, 10), start_date: form.start_date, end_date: form.end_date, reason: form.reason }, token);
+            await submitLeave({
+                offering: parseInt(form.offering, 10),
+                start_date: form.start_date,
+                end_date: form.end_date,
+                reason: form.reason,
+            }, token);
             showToast('Leave application submitted');
             setShowModal(false);
-            setForm({ section: '', start_date: '', end_date: '', reason: '' });
+            setForm({ offering: '', start_date: '', end_date: '', reason: '' });
             load();
         } catch (e) {
-            alert(e.response?.data?.error || Object.values(e.response?.data || {}).flat().join(', ') || 'Failed to submit leave');
+            alert(e.response?.data?.error || e.response?.data?.offering?.[0] || Object.values(e.response?.data || {}).flat().join(', ') || 'Failed to submit leave');
         }
     };
 
@@ -690,7 +769,8 @@ export const MyLeavesPage = () => {
                         <tbody>
                             {items.length === 0 ? <EmptyRow colSpan={6} title="No leave applications" /> : items.map((item, i) => (
                                 <tr key={item.leave_id}>
-                                    <td>{i + 1}</td><td>{item.course_code} — {item.faculty_name || '—'}</td>
+                                    <td>{i + 1}</td>
+                                    <td>{item.course_code}{item.course_name ? ` — ${item.course_name}` : ''}</td>
                                     <td>{formatDate(item.start_date)} – {formatDate(item.end_date)}</td>
                                     <td>{item.reason}</td>
                                     <td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase()}</span></td>
@@ -701,25 +781,41 @@ export const MyLeavesPage = () => {
                     </table>
                 </div>
             </div>
-            {showModal && (
-                <div className="modal-overlay"><div className="glass-modal">
-                    <div className="modal-header"><h3>Apply for Leave</h3><button className="close-btn" onClick={() => setShowModal(false)}><XIcon /></button></div>
+            <ModalPortal isOpen={showModal} render={() => (
+                <div className="modal-overlay" onClick={() => setShowModal(false)}>
+                    <div className="glass-modal" onClick={e => e.stopPropagation()}>
+                    <div className="modal-header"><h3>Apply for Leave</h3><button type="button" className="close-btn" onClick={() => setShowModal(false)}><XIcon /></button></div>
                     <div className="modal-body">
-                        <div className="field-group"><label className="field-label">Course Section</label>
-                            <select className="field-input field-select" value={form.section} onChange={e => setForm({ ...form, section: e.target.value })}>
-                                <option value="">Select section</option>
-                                {sections.map(s => <option key={s.registration_id} value={s.offering_id || s.section_id}>{s.course_code} — {s.faculty_name || 'Course'}</option>)}
+                        <div className="field-group">
+                            <label className="field-label">Course <span className="required">*</span></label>
+                            <select
+                                className="field-input field-select"
+                                value={form.offering}
+                                onChange={e => setForm({ ...form, offering: e.target.value })}
+                            >
+                                <option value="">Select course</option>
+                                {courseOptions.map(c => (
+                                    <option key={c.offering_id} value={c.offering_id}>
+                                        {c.course_code} — {c.course_name}{c.faculty_name ? ` (${c.faculty_name})` : ''}
+                                    </option>
+                                ))}
                             </select>
+                            {courseOptions.length === 0 && (
+                                <p style={{ fontSize: '0.8rem', color: 'var(--text-tertiary)', marginTop: '6px' }}>
+                                    No registered courses found. Enroll in courses before applying for leave.
+                                </p>
+                            )}
                         </div>
                         <div className="two-column-grid">
-                            <div className="field-group"><label className="field-label">Start Date</label><input type="date" className="field-input" value={form.start_date} onChange={e => setForm({ ...form, start_date: e.target.value })} /></div>
-                            <div className="field-group"><label className="field-label">End Date</label><input type="date" className="field-input" value={form.end_date} onChange={e => setForm({ ...form, end_date: e.target.value })} /></div>
+                            <div className="field-group"><label className="field-label">Start Date</label><input type="date" className="field-input" min={todayStr} value={form.start_date} onChange={e => setForm({ ...form, start_date: e.target.value })} /></div>
+                            <div className="field-group"><label className="field-label">End Date</label><input type="date" className="field-input" min={form.start_date || todayStr} value={form.end_date} onChange={e => setForm({ ...form, end_date: e.target.value })} /></div>
                         </div>
                         <div className="field-group"><label className="field-label">Reason</label><textarea className="field-input field-textarea" value={form.reason} onChange={e => setForm({ ...form, reason: e.target.value })} /></div>
                     </div>
-                    <div className="modal-footer"><button className="btn-secondary" onClick={() => setShowModal(false)}>Cancel</button><button className="btn-primary" onClick={handleSubmit}>Submit</button></div>
-                </div></div>
-            )}
+                    <div className="modal-footer"><button type="button" className="btn-secondary" onClick={() => setShowModal(false)}>Cancel</button><button type="button" className="btn-primary" onClick={handleSubmit}>Submit</button></div>
+                    </div>
+                </div>
+            )} />
         </div>
     );
 };

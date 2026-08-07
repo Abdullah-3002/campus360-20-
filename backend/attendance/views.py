@@ -16,6 +16,29 @@ from .serializers import AttendanceSerializer, AttendanceRecordSerializer, Stude
 from accounts.access_helpers import get_faculty_profile, teacher_owns_offering, user_is_admin
 
 
+def _apply_attendance_filters(qs, request, offering_prefix='offering'):
+    """Filter attendance queries by department, program, semester, and course."""
+    from academics.models import DegreeProgram, ProgramCourse
+
+    semester = request.query_params.get('semester')
+    course = request.query_params.get('course')
+    program = request.query_params.get('program')
+    department = request.query_params.get('department')
+
+    if semester:
+        qs = qs.filter(**{f'{offering_prefix}__semester_id': semester})
+    if course:
+        qs = qs.filter(**{f'{offering_prefix}__course_id': course})
+    if program:
+        course_ids = ProgramCourse.objects.filter(program_id=program).values_list('course_id', flat=True)
+        qs = qs.filter(**{f'{offering_prefix}__course_id__in': course_ids})
+    elif department:
+        program_ids = DegreeProgram.objects.filter(department_id=department).values_list('program_id', flat=True)
+        course_ids = ProgramCourse.objects.filter(program_id__in=program_ids).values_list('course_id', flat=True)
+        qs = qs.filter(**{f'{offering_prefix}__course_id__in': course_ids})
+    return qs
+
+
 def _next_lecture_number(offering_id):
     last = Attendance.objects.filter(offering_id=offering_id).aggregate(
         max_lec=Max('lecture_number')
@@ -131,7 +154,6 @@ def mark_attendance(request):
 @permission_classes([IsAuthenticated, require_any_permission('attendance.view_attendance', 'attendance.mark_attendance')])
 def list_attendance(request):
     offering = request.query_params.get('offering')
-    semester = request.query_params.get('semester')
     qs = Attendance.objects.select_related('offering__course', 'offering__semester').all()
     if request.user.user_type == 'teacher':
         faculty = get_faculty_profile(request.user)
@@ -139,8 +161,7 @@ def list_attendance(request):
             qs = qs.filter(offering__faculty=faculty)
     if offering:
         qs = qs.filter(offering__offering_id=offering)
-    if semester:
-        qs = qs.filter(offering__semester__semester_id=semester)
+    qs = _apply_attendance_filters(qs, request)
     return Response(AttendanceSerializer(qs, many=True).data)
 
 
@@ -185,8 +206,9 @@ def my_attendance_summary(request):
 @permission_classes([IsAuthenticated, require_permission('attendance.view_attendance')])
 def list_attendance_summaries(request):
     offering = request.query_params.get('offering')
-    semester = request.query_params.get('semester')
-    qs = StudentAttendanceSummary.objects.select_related('student', 'course', 'semester').all()
+    qs = StudentAttendanceSummary.objects.select_related(
+        'student', 'student__program', 'course', 'semester', 'offering',
+    ).all()
     if request.user.user_type == 'teacher':
         faculty = get_faculty_profile(request.user)
         if faculty:
@@ -195,8 +217,13 @@ def list_attendance_summaries(request):
             qs = qs.none()
     if offering:
         qs = qs.filter(offering__offering_id=offering)
-    if semester:
-        qs = qs.filter(semester__semester_id=semester)
+    program = request.query_params.get('program')
+    department = request.query_params.get('department')
+    if program:
+        qs = qs.filter(student__program_id=program)
+    elif department:
+        qs = qs.filter(student__program__department_id=department)
+    qs = _apply_attendance_filters(qs, request)
     return Response(StudentAttendanceSummarySerializer(qs, many=True).data)
 
 
@@ -208,7 +235,6 @@ def export_attendance_report(request):
     from django.http import HttpResponse
 
     offering = request.query_params.get('offering')
-    semester = request.query_params.get('semester')
     qs = StudentAttendanceSummary.objects.select_related(
         'student', 'course', 'semester', 'offering',
     ).all()
@@ -220,8 +246,13 @@ def export_attendance_report(request):
             qs = qs.none()
     if offering:
         qs = qs.filter(offering__offering_id=offering)
-    if semester:
-        qs = qs.filter(semester__semester_id=semester)
+    program = request.query_params.get('program')
+    department = request.query_params.get('department')
+    if program:
+        qs = qs.filter(student__program_id=program)
+    elif department:
+        qs = qs.filter(student__program__department_id=department)
+    qs = _apply_attendance_filters(qs, request)
 
     response = HttpResponse(content_type='text/csv')
     response['Content-Disposition'] = 'attachment; filename="attendance_report.csv"'
@@ -259,6 +290,11 @@ def submit_leave(request):
         return Response({'error': 'Student record not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     data = {**request.data, 'student': student.student_id}
+    if 'section' in data and 'offering' not in data:
+        data['offering'] = data.pop('section')
+    if not data.get('offering'):
+        return Response({'error': 'Course selection is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
     serializer = LeaveApplicationSerializer(data=data)
     if serializer.is_valid():
         serializer.save()
@@ -300,7 +336,7 @@ def teacher_leaves(request):
     faculty = get_faculty_profile(request.user)
     if not faculty and request.user.user_type != 'admin':
         return Response({'error': 'Faculty profile required.'}, status=status.HTTP_403_FORBIDDEN)
-    qs = LeaveApplication.objects.select_related('student__user', 'offering__course').filter(status='pending')
+    qs = LeaveApplication.objects.select_related('student__user', 'offering__course', 'offering__faculty__user').filter(status='pending')
     if request.user.user_type == 'teacher' and faculty:
         qs = qs.filter(offering__faculty=faculty)
     return Response(LeaveApplicationSerializer(qs, many=True).data)
@@ -316,6 +352,8 @@ def review_leave(request, leave_id):
 
     faculty = get_faculty_profile(request.user)
     if request.user.user_type == 'teacher':
+        if not leave.offering_id:
+            return Response({'error': 'Leave application has no course assigned.'}, status=status.HTTP_400_BAD_REQUEST)
         if not faculty or leave.offering.faculty_id != faculty.faculty_id:
             return Response({'error': 'You can only review leaves for your offerings.'}, status=status.HTTP_403_FORBIDDEN)
 
@@ -333,8 +371,15 @@ def review_leave(request, leave_id):
     leave.save()
 
     if action == 'approved':
+        if not leave.offering_id:
+            return Response({'error': 'Leave application has no course assigned.'}, status=status.HTTP_400_BAD_REQUEST)
         from datetime import timedelta
-        marker = faculty or leave.offering.faculty
+        marker = faculty or (leave.offering.faculty if leave.offering.faculty_id else None)
+        if not marker:
+            return Response(
+                {'error': 'This course has no assigned teacher. Cannot mark leave attendance.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         reg = CourseRegistration.objects.filter(
             student=leave.student, offering=leave.offering, status='registered',
         ).first()

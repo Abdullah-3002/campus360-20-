@@ -72,7 +72,10 @@ class LeaveApplication(models.Model):
 
     leave_id = models.AutoField(primary_key=True)
     student = models.ForeignKey('students.Student', on_delete=models.CASCADE, related_name='leave_applications')
-    offering = models.ForeignKey('academics.CourseOffering', on_delete=models.CASCADE, related_name='leave_applications')
+    offering = models.ForeignKey(
+        'academics.CourseOffering', on_delete=models.CASCADE,
+        related_name='leave_applications', null=True, blank=True,
+    )
     reason = models.TextField()
     start_date = models.DateField()
     end_date = models.DateField()

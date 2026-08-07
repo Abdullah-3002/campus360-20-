@@ -130,7 +130,7 @@ const GraduationAuditPage = () => {
                 </div>
             </div>
 
-            <ModalPortal isOpen={!!auditDetail}>
+            <ModalPortal isOpen={!!auditDetail} render={() => (
                 <div className="modal-overlay" onClick={() => setAuditDetail(null)}>
                     <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 640, maxHeight: '90vh', overflowY: 'auto' }}>
                         <div className="modal-header">
@@ -188,9 +188,9 @@ const GraduationAuditPage = () => {
                         </div>
                     </div>
                 </div>
-            </ModalPortal>
+            )} />
 
-            <ModalPortal isOpen={!!transcript}>
+            <ModalPortal isOpen={!!transcript} render={() => (
                 <div className="modal-overlay" onClick={() => setTranscript(null)}>
                     <div className="glass-modal transcript-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 800, maxHeight: '90vh', overflowY: 'auto' }}>
                         <div className="modal-header">
@@ -249,7 +249,7 @@ const GraduationAuditPage = () => {
                         </div>
                     </div>
                 </div>
-            </ModalPortal>
+            )} />
         </div>
     );
 };

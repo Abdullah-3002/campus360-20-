@@ -75,6 +75,31 @@ def get_student(request, student_id):
     return Response(payload)
 
 
+@api_view(['GET'])
+@permission_classes([IsAdmin])
+def admin_download_student_document(request, student_id, doc_id):
+    from django.core.files.storage import default_storage
+    from django.http import FileResponse, Http404
+    from admissions.models import ApplicantDocument
+
+    try:
+        student = Student.objects.select_related('applicant').get(student_id=student_id)
+    except Student.DoesNotExist:
+        return Response({'error': 'Student not found.'}, status=status.HTTP_404_NOT_FOUND)
+    if not student.applicant_id:
+        return Response({'error': 'No applicant documents for this student.'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        document = ApplicantDocument.objects.get(document_id=doc_id, applicant=student.applicant)
+    except ApplicantDocument.DoesNotExist:
+        return Response({'error': 'Document not found.'}, status=status.HTTP_404_NOT_FOUND)
+    if default_storage.exists(document.file_path):
+        file = default_storage.open(document.file_path, 'rb')
+        response = FileResponse(file, content_type='application/octet-stream')
+        response['Content-Disposition'] = f'attachment; filename="{document.file_name}"'
+        return response
+    raise Http404('File not found')
+
+
 @api_view(['PUT', 'PATCH'])
 @permission_classes([IsAdmin])
 def admin_update_student_profile(request, student_id):

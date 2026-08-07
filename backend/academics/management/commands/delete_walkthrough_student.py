@@ -59,7 +59,7 @@ class Command(BaseCommand):
     def _purge_student(self, student):
         from enrollments.models import Enrollment, CourseRegistration, RepeatCourseRequest
         from examinations.models import Marks, FinalGrade, Result, ResultApproval, MarksEditPermission
-        from fees.models import Challan, Payment, Scholarship
+        from fees.models import Challan, Payment
         from attendance.models import AttendanceRecord, StudentAttendanceSummary, LeaveApplication
 
         RepeatCourseRequest.objects.filter(student=student).delete()
@@ -73,7 +73,6 @@ class Command(BaseCommand):
         Enrollment.objects.filter(student=student).delete()
         Payment.objects.filter(student=student).delete()
         Challan.objects.filter(student=student).delete()
-        Scholarship.objects.filter(student=student).delete()
         AttendanceRecord.objects.filter(student=student).delete()
         StudentAttendanceSummary.objects.filter(student=student).delete()
         LeaveApplication.objects.filter(student=student).delete()

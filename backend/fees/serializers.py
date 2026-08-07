@@ -1,9 +1,11 @@
 from rest_framework import serializers
-from .models import FeeStructure, Challan, Payment, Scholarship
+from .models import FeeStructure, Challan, Payment
 
 
 class FeeStructureSerializer(serializers.ModelSerializer):
     program_name = serializers.CharField(source='program.program_name', read_only=True)
+    department_name = serializers.CharField(source='program.department.department_name', read_only=True)
+    fee_type_display = serializers.CharField(source='get_fee_type_display', read_only=True)
 
     class Meta:
         model = FeeStructure
@@ -33,12 +35,3 @@ class PaymentSerializer(serializers.ModelSerializer):
 
     def get_is_verified(self, obj):
         return obj.verified_by_id is not None
-
-
-class ScholarshipSerializer(serializers.ModelSerializer):
-    student_reg = serializers.CharField(source='student.registration_number', read_only=True)
-
-    class Meta:
-        model = Scholarship
-        fields = '__all__'
-        read_only_fields = ['scholarship_id', 'created_at']

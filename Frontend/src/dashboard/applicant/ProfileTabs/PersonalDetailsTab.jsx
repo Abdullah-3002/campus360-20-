@@ -139,7 +139,12 @@ const PersonalDetailsTab = ({ profileData, updateProfile, readOnly = false }) =>
             alert('Personal details saved to database successfully!');
         } catch (error) {
             console.error('Failed to save:', error);
-            alert('Failed to save: ' + (error.response?.data?.message || error.message));
+            const data = error.response?.data;
+            let msg = error.message;
+            if (data && typeof data === 'object') {
+                msg = Object.entries(data).map(([k, v]) => `${k}: ${Array.isArray(v) ? v[0] : v}`).join('\n');
+            }
+            alert('Failed to save: ' + msg);
         } finally {
             setIsSubmitting(false);
         }
@@ -158,13 +163,14 @@ const PersonalDetailsTab = ({ profileData, updateProfile, readOnly = false }) =>
     return (
         <div className="form-card fade-in" style={readOnly ? { pointerEvents: 'none', opacity: 0.92 } : undefined}>
             <div className="profile-upload-section">
-                <div className="profile-upload-wrapper" title="Upload Photo" onClick={() => !readOnly && fileInputRef.current?.click()}>
-                    <img 
-                        src={profileData.profileImage || "/placeholder-avatar.png"} 
-                        alt="Upload" 
-                        className="profile-upload-avatar" 
-                        onError={(e) => { e.target.src = "https://ui-avatars.com/api/?name=User&background=f3f4f6&color=9ca3af"; }} 
-                    />
+                <div className="profile-upload-wrapper" title="Upload Photo (optional)" onClick={() => !readOnly && fileInputRef.current?.click()}>
+                    {profileData.profileImage && String(profileData.profileImage).startsWith('data:image') ? (
+                        <img src={profileData.profileImage} alt="Upload" className="profile-upload-avatar" />
+                    ) : (
+                        <div className="profile-upload-avatar avatar-initials" style={{ width: 120, height: 120, fontSize: '2rem' }}>
+                            {(profileData.firstName?.[0] || profileData.username?.[0] || 'U').toUpperCase()}
+                        </div>
+                    )}
                     <div className="profile-upload-icon"><CameraIcon /></div>
                     <input type="file" ref={fileInputRef} style={{ display: 'none' }} accept="image/*" onChange={handleImageChange} />
                 </div>

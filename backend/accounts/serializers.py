@@ -8,10 +8,19 @@ import uuid
 class UserRegistrationSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=8)
     confirm_password = serializers.CharField(write_only=True)
-    
+    first_name = serializers.CharField(required=False, allow_blank=True, max_length=100)
+    last_name = serializers.CharField(required=False, allow_blank=True, max_length=100)
+    gender = serializers.CharField(required=False, allow_blank=True, max_length=10)
+    date_of_birth = serializers.DateField(required=False, allow_null=True)
+    cnic = serializers.CharField(required=False, allow_blank=True, max_length=13)
+    phone = serializers.CharField(required=False, allow_blank=True, max_length=20)
+
     class Meta:
         model = User
-        fields = ['username', 'email', 'password', 'confirm_password']
+        fields = [
+            'username', 'email', 'password', 'confirm_password',
+            'first_name', 'last_name', 'gender', 'date_of_birth', 'cnic', 'phone',
+        ]
         extra_kwargs = {
             'user_type': {'required': False}
         }
@@ -19,10 +28,11 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
     def validate(self, data):
         if data['password'] != data['confirm_password']:
             raise serializers.ValidationError({"confirm_password": "Passwords do not match"})
-        
         return data
-    
+
     def create(self, validated_data):
+        profile_keys = ['first_name', 'last_name', 'gender', 'date_of_birth', 'cnic', 'phone']
+        profile_data = {k: validated_data.pop(k, '') for k in profile_keys}
         validated_data.pop('confirm_password')
         user = User.objects.create_user(
             username=validated_data['username'],
@@ -30,11 +40,7 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
             password=validated_data['password'],
             user_type='applicant',
         )
-        
-        # Assign role based on user_type
-        role = Role.objects.get(role_name='Applicant')
-        UserRole.objects.create(user=user, role=role)
-        
+        user._registration_profile = profile_data
         return user
 
 class UserLoginSerializer(serializers.Serializer):

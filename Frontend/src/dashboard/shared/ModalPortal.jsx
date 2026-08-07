@@ -2,10 +2,11 @@ import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 
 /**
- * Render modals on document.body so they cover the full viewport
- * (dashboard sidebar uses z-index and would otherwise clip/cover fixed modals).
+ * Render modals on document.body so they cover the full viewport.
+ * Use `render={() => ...}` when modal content reads from nullable state —
+ * children are evaluated even when isOpen is false unless you use render.
  */
-export default function ModalPortal({ isOpen, children }) {
+export default function ModalPortal({ isOpen, children, render }) {
     useEffect(() => {
         if (!isOpen) return undefined;
         const prev = document.body.style.overflow;
@@ -16,5 +17,5 @@ export default function ModalPortal({ isOpen, children }) {
     }, [isOpen]);
 
     if (!isOpen) return null;
-    return createPortal(children, document.body);
+    return createPortal(render ? render() : children, document.body);
 }

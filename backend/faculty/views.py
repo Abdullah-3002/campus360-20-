@@ -146,16 +146,20 @@ def complete_teacher_onboarding(request):
 
     faculty.qualification = request.data.get('qualification', faculty.qualification)
     faculty.specialization = request.data.get('specialization', faculty.specialization)
-    if request.data.get('department'):
-        faculty.department_id = request.data['department']
-    if request.data.get('designation'):
-        faculty.designation_id = request.data['designation']
     faculty.profile_completed = True
     faculty.save()
 
     profile, _ = EmployeeProfile.objects.get_or_create(
         employee_id=faculty.faculty_id, employee_type='faculty'
     )
+
+    cnic = str(request.data.get('cnic', '')).strip()
+    phone = str(request.data.get('phone_number', '')).strip()
+    if cnic and (len(cnic) != 13 or not cnic.isdigit()):
+        return Response({'cnic': 'CNIC must be exactly 13 digits.'}, status=status.HTTP_400_BAD_REQUEST)
+    if phone and (len(phone) != 11 or not phone.isdigit()):
+        return Response({'phone_number': 'Phone must be exactly 11 digits.'}, status=status.HTTP_400_BAD_REQUEST)
+
     emp_fields = [
         'cnic', 'date_of_birth', 'gender', 'phone_number',
         'emergency_contact_name', 'emergency_contact_phone',
@@ -222,30 +226,48 @@ def list_faculty_course_assignments(request):
 @permission_classes([IsAuthenticated, require_permission('faculty.view_faculty')])
 def faculty_workload_summary(request):
     """Per-teacher course list with lecture count (one per program offering of same course)."""
-    assignments = FacultyCourseAssignment.objects.filter(is_active=True).select_related(
-        'faculty__user', 'program', 'course',
-    ).order_by('faculty__employee_code', 'course__course_code', 'program__program_code')
-
     workload = {}
+    for f in Faculty.objects.filter(status='active').select_related(
+        'user', 'department', 'program',
+    ).order_by('employee_code'):
+        workload[f.faculty_id] = {
+            'faculty_id': f.faculty_id,
+            'employee_code': f.employee_code,
+            'faculty_name': f.user.username,
+            'department_name': f.department.department_name,
+            'home_program': f.program.program_code if f.program_id else '',
+            'lecture_count': 0,
+            'courses': [],
+        }
+
+    assignments = list(
+        FacultyCourseAssignment.objects.filter(is_active=True).select_related(
+            'faculty__user', 'program', 'course',
+        ).order_by('faculty__employee_code', 'course__course_code', 'program__program_code')
+    )
+
+    from academics.models import ProgramCourse
+    program_ids = {a.program_id for a in assignments}
+    course_ids = {a.course_id for a in assignments}
+    semester_lookup = {}
+    if program_ids and course_ids:
+        for pc in ProgramCourse.objects.filter(
+            program_id__in=program_ids, course_id__in=course_ids,
+        ):
+            semester_lookup[(pc.program_id, pc.course_id)] = pc.semester_number
+
     for a in assignments:
-        fid = a.faculty_id
-        if fid not in workload:
-            workload[fid] = {
-                'faculty_id': fid,
-                'employee_code': a.faculty.employee_code,
-                'faculty_name': a.faculty.user.username,
-                'department_name': a.faculty.department.department_name,
-                'home_program': a.faculty.program.program_code if a.faculty.program_id else '',
-                'lecture_count': 0,
-                'courses': [],
-            }
-        workload[fid]['lecture_count'] += 1
-        workload[fid]['courses'].append({
+        row = workload.get(a.faculty_id)
+        if not row:
+            continue
+        row['lecture_count'] += 1
+        row['courses'].append({
             'assignment_id': a.assignment_id,
             'course_code': a.course.course_code,
             'course_name': a.course.course_name,
             'program_code': a.program.program_code,
             'program_name': a.program.program_name,
+            'semester_number': semester_lookup.get((a.program_id, a.course_id)),
         })
 
     rows = sorted(workload.values(), key=lambda r: r['employee_code'])
@@ -277,21 +299,17 @@ def create_faculty_course_assignment(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    if FacultyCourseAssignment.objects.filter(program=program, course=course, is_active=True).exists():
-        return Response(
-            {'error': f'{course.course_code} already has a teacher for {program.program_code}.'},
-            status=status.HTTP_400_BAD_REQUEST,
+    from faculty.assignment_utils import assign_faculty_to_course
+    try:
+        assignment, created = assign_faculty_to_course(
+            faculty, program, course, assigned_by=request.user,
         )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
-    assignment = FacultyCourseAssignment.objects.create(
-        faculty=faculty,
-        program=program,
-        course=course,
-        assigned_by=request.user,
-    )
     return Response(
         FacultyCourseAssignmentSerializer(assignment).data,
-        status=status.HTTP_201_CREATED,
+        status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
     )
 
 

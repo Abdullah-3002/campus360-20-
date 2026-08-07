@@ -14,23 +14,21 @@ import AdminDashboardHomePage from './DashboardHomePage';
 import AcademicsPage from './Pages/AcademicsPage';
 import FacultyListingPage from './Pages/FacultyListingPage';
 import StudentsListingPage from './Pages/StudentsListingPage';
-import SectionsListingPage from './Pages/SectionsListingPage';
 import EnrollmentsListingPage from './Pages/EnrollmentsListingPage';
 import ExaminationsListingPage from './Pages/ExaminationsListingPage';
 import AttendanceListingPage from './Pages/AttendanceListingPage';
 import NotificationsListingPage from './Pages/NotificationsListingPage';
-import FeesListingPage from './Pages/FeesListingPage';
 import ComplaintsListingPage from './Pages/ComplaintsListingPage';
 import AdmissionsReviewPage from './Pages/AdmissionsReviewPage';
 import CredentialsPage from './Pages/CredentialsPage';
 import RepeatRequestsPage from './Pages/RepeatRequestsPage';
 import TeacherCourseManagementPage from './Pages/TeacherCourseManagementPage';
-import AuditLogPage from './Pages/AuditLogPage';
 import RolePermissionsPage from './Pages/RolePermissionsPage';
 import AcademicStandingPage from './Pages/AcademicStandingPage';
+import AcademicProgressPage from './Pages/AcademicProgressPage';
 import AcademicPolicyPage from './Pages/AcademicPolicyPage';
 import GraduationAuditPage from './Pages/GraduationAuditPage';
-import SemestersPage from './Pages/SemestersPage';
+import FeeStructurePage from './Pages/FeeStructurePage';
 import ChangePasswordPage from '../applicant/Pages/ChangePasswordPage';
 
 const ADMIN_BASE = '/admin';
@@ -55,7 +53,6 @@ const AdminDashboard = () => {
             permissions: ['academics.view_department', 'academics.view_program', 'academics.view_course'],
             children: [
                 { id: 'academics', label: 'Departments & Programs', permissions: ['academics.view_department', 'academics.view_program', 'academics.view_course'] },
-                { id: 'semesters', label: 'Semesters', permission: 'academics.view_program' },
                 { id: 'academic-policy', label: 'Academic Policy', permission: 'academics.view_program' },
             ]
         },
@@ -65,16 +62,15 @@ const AdminDashboard = () => {
         { id: 'admissions', label: 'Admissions', icon: <FileTextIcon />, permission: 'admissions.view_application' },
         { id: 'students', label: 'Students', icon: <UserIcon size={20} />, permission: 'students.view_student' },
         { id: 'academic-standing', label: 'Academic Standing', icon: <ClipboardIcon size={20} />, permission: 'students.view_student' },
+        { id: 'academic-progress', label: 'Academic Progress', icon: <ClipboardIcon size={20} />, permission: 'enrollments.view_enrollment' },
         { id: 'graduation-audit', label: 'Graduation Audit', icon: <FileTextIcon size={20} />, permission: 'students.view_student' },
-        { id: 'sections', label: 'Course Assignments', icon: <ClipboardIcon size={20} />, permissions: ['academics.view_offering', 'academics.manage_offering'] },
         { id: 'enrollments', label: 'Enrollments', icon: <FileTextIcon />, permission: 'enrollments.view_enrollment' },
         { id: 'repeat-requests', label: 'Repeat Requests', icon: <FileTextIcon />, permission: 'enrollments.view_enrollment' },
-        { id: 'examinations', label: 'Examinations', icon: <FileTextIcon />, permission: 'examinations.view_examination' },
+        { id: 'examinations', label: 'Results & Marks', icon: <FileTextIcon />, permission: 'examinations.view_examination' },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardIcon size={20} />, permission: 'attendance.view_attendance' },
+        { id: 'fee-structures', label: 'Fee Structures', icon: <FileTextIcon />, permission: 'fees.manage_fees' },
         { id: 'notifications', label: 'Notifications', icon: <BellIcon size={20} />, permissions: ['announcements.view_announcement', 'announcements.manage_announcement'] },
-        { id: 'fees', label: 'Fees', icon: <FileTextIcon />, permissions: ['fees.view_fees', 'fees.manage_fees'] },
         { id: 'complaints', label: 'Complaints', icon: <BellIcon size={20} />, permissions: ['complaints.view_complaint', 'complaints.manage_complaint'] },
-        { id: 'audit-log', label: 'Audit Log', icon: <FileTextIcon />, permission: 'system.view_audit_log' },
         { id: 'role-permissions', label: 'Role Permissions', icon: <ShieldIcon size={20} />, permission: 'system.manage_role_permissions' },
         { id: 'change-password', label: 'Change Password', icon: <ShieldIcon />, always: true },
     ], []);
@@ -94,11 +90,6 @@ const AdminDashboard = () => {
                 <Route path="academics" element={
                     <RequirePermission permissions={['academics.view_department', 'academics.view_program', 'academics.view_course']}>
                         <AcademicsPage />
-                    </RequirePermission>
-                } />
-                <Route path="semesters" element={
-                    <RequirePermission permission="academics.view_program">
-                        <SemestersPage />
                     </RequirePermission>
                 } />
                 <Route path="academic-policy" element={
@@ -136,14 +127,14 @@ const AdminDashboard = () => {
                         <AcademicStandingPage />
                     </RequirePermission>
                 } />
+                <Route path="academic-progress" element={
+                    <RequirePermission permission="enrollments.view_enrollment">
+                        <AcademicProgressPage />
+                    </RequirePermission>
+                } />
                 <Route path="graduation-audit" element={
                     <RequirePermission permission="students.view_student">
                         <GraduationAuditPage />
-                    </RequirePermission>
-                } />
-                <Route path="sections" element={
-                    <RequirePermission permissions={['academics.view_offering', 'academics.manage_offering']}>
-                        <SectionsListingPage />
                     </RequirePermission>
                 } />
                 <Route path="enrollments" element={
@@ -166,24 +157,19 @@ const AdminDashboard = () => {
                         <AttendanceListingPage />
                     </RequirePermission>
                 } />
+                <Route path="fee-structures" element={
+                    <RequirePermission permission="fees.manage_fees">
+                        <FeeStructurePage />
+                    </RequirePermission>
+                } />
                 <Route path="notifications" element={
                     <RequirePermission permissions={['announcements.view_announcement', 'announcements.manage_announcement']}>
                         <NotificationsListingPage />
                     </RequirePermission>
                 } />
-                <Route path="fees" element={
-                    <RequirePermission permissions={['fees.view_fees', 'fees.manage_fees']}>
-                        <FeesListingPage />
-                    </RequirePermission>
-                } />
                 <Route path="complaints" element={
                     <RequirePermission permissions={['complaints.view_complaint', 'complaints.manage_complaint']}>
                         <ComplaintsListingPage />
-                    </RequirePermission>
-                } />
-                <Route path="audit-log" element={
-                    <RequirePermission permission="system.view_audit_log">
-                        <AuditLogPage />
                     </RequirePermission>
                 } />
                 <Route path="role-permissions" element={

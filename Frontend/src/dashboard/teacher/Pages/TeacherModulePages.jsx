@@ -8,7 +8,8 @@ import {
 import { listAttendance, markAttendance, nextLectureNumber, teacherLeaves, reviewLeave } from '../../../services/attendanceService';
 import { listNotifications, listAnnouncements, createAnnouncement, getAnnouncementTargetOptions } from '../../../services/notificationsService';
 import { normalizeList } from '../../../services/api';
-import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass } from '../../shared/helpers';
+import { listDepartments, listPrograms } from '../../../services/academicsService';
+import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass, TableSearchBar } from '../../shared/helpers';
 import ModalPortal from '../../shared/ModalPortal';
 import { PlusIcon, BookIcon, ClipboardIcon, FileIcon, BellIcon, XIcon } from '../../Icons';
 
@@ -51,17 +52,44 @@ export const TeacherSectionsPage = () => {
     const { token } = useAuth();
     const { showToast, Toast } = useToast();
     const [items, setItems] = useState([]);
+    const [departments, setDepartments] = useState([]);
+    const [programs, setPrograms] = useState([]);
+    const [filters, setFilters] = useState({ department_id: '', program_id: '' });
     const [loading, setLoading] = useState(true);
     const [tab, setTab] = useState('active');
     const [editModal, setEditModal] = useState(null);
     const [editReason, setEditReason] = useState('');
     const [submittingEdit, setSubmittingEdit] = useState(false);
 
-    useEffect(() => { if (token) getMySections(token).then(d => setItems(normalizeList(d))).catch(console.error).finally(() => setLoading(false)); }, [token]);
-    const active = items.filter(i => i.is_active && !i.marks_locked);
-    const completed = items.filter(i => i.marks_locked);
-    const shown = tab === 'completed' ? completed : active;
-    const { paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(shown, ['course_code', 'faculty_name']);
+    const loadCourses = () => {
+        if (!token) return;
+        setLoading(true);
+        const params = new URLSearchParams();
+        params.set('active', tab === 'completed' ? 'false' : 'true');
+        if (filters.department_id) params.set('department_id', filters.department_id);
+        if (filters.program_id) params.set('program_id', filters.program_id);
+        getMySections(token, params.toString())
+            .then(d => setItems(normalizeList(d)))
+            .catch(console.error)
+            .finally(() => setLoading(false));
+    };
+
+    useEffect(() => {
+        if (!token) return;
+        listDepartments(token).then(d => setDepartments(normalizeList(d))).catch(console.error);
+    }, [token]);
+
+    useEffect(() => {
+        if (!token || !filters.department_id) { setPrograms([]); return; }
+        listPrograms(token, filters.department_id).then(d => setPrograms(normalizeList(d))).catch(console.error);
+    }, [token, filters.department_id]);
+
+    useEffect(() => { loadCourses(); }, [token, tab, filters]);
+
+    const { search, setSearch, paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(
+        items,
+        ['course_code', 'course_name', 'department_name', 'program_code', 'program_name']
+    );
 
     const submitOfferingEditRequest = async () => {
         if (!editModal || !editReason.trim()) {
@@ -89,22 +117,37 @@ export const TeacherSectionsPage = () => {
         <div className="page-container fade-in">
             {Toast}
             <PageHeader breadcrumb="DASHBOARD > COURSES" title="My Courses" />
-            <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-                <button type="button" className={tab === 'active' ? 'btn-save' : 'btn-secondary'} onClick={() => setTab('active')}>Active ({active.length})</button>
-                <button type="button" className={tab === 'completed' ? 'btn-save' : 'btn-secondary'} onClick={() => setTab('completed')}>Completed ({completed.length})</button>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+                <button type="button" className={tab === 'active' ? 'btn-save' : 'btn-secondary'} onClick={() => setTab('active')}>Active</button>
+                <button type="button" className={tab === 'completed' ? 'btn-save' : 'btn-secondary'} onClick={() => setTab('completed')}>Completed</button>
+            </div>
+            <div className="filter-bar" style={{ display: 'flex', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
+                <select className="field-input field-select" value={filters.department_id}
+                    onChange={e => setFilters({ department_id: e.target.value, program_id: '' })}>
+                    <option value="">All departments</option>
+                    {departments.map(d => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+                </select>
+                <select className="field-input field-select" value={filters.program_id} disabled={!filters.department_id}
+                    onChange={e => setFilters(f => ({ ...f, program_id: e.target.value }))}>
+                    <option value="">All programs</option>
+                    {programs.map(p => <option key={p.program_id} value={p.program_id}>{p.program_name}</option>)}
+                </select>
             </div>
             <div className="form-card">
+                <TableSearchBar search={search} onSearchChange={(v) => { setSearch(v); setPage(1); }} placeholder="Search course, department, program..." />
                 <div className="data-table-wrapper">
                     <table className="data-table">
-                        <thead><tr><th>Sr#</th><th>Course</th><th>Program</th><th>Enrolled</th><th>Status</th>{tab === 'completed' && <th>Action</th>}</tr></thead>
+                        <thead><tr><th>Sr#</th><th>Code</th><th>Course</th><th>Department</th><th>Program</th><th>Enrolled</th><th>Status</th>{tab === 'completed' && <th>Action</th>}</tr></thead>
                         <tbody>
-                            {paginated.length === 0 ? <EmptyRow colSpan={tab === 'completed' ? 6 : 5} icon={<BookIcon size={20} />} title={tab === 'completed' ? 'No completed courses' : 'No active courses'} /> : paginated.map((item, i) => (
-                                <tr key={i}>
+                            {paginated.length === 0 ? <EmptyRow colSpan={tab === 'completed' ? 8 : 7} icon={<BookIcon size={20} />} title={tab === 'completed' ? 'No completed courses' : 'No assigned courses'} subtitle="Courses appear here when assigned by admin." /> : paginated.map((item, i) => (
+                                <tr key={item.offering_id || `${item.course_id}-${item.program_code}`}>
                                     <td>{(page-1)*pageSize+i+1}</td>
-                                    <td>{item.course_code || '—'}</td>
+                                    <td><strong>{item.course_code || '—'}</strong></td>
+                                    <td>{item.course_name || '—'}</td>
+                                    <td>{item.department_name || '—'}</td>
                                     <td>{item.program_code || item.program_name || '—'}</td>
-                                    <td>{item.enrolled_count}/{item.max_capacity}</td>
-                                    <td><span className={getStatusBadgeClass(item.marks_locked ? 'completed' : 'active')}>{item.marks_locked ? 'COMPLETED' : 'ACTIVE'}</span></td>
+                                    <td>{item.enrolled_count ?? 0}</td>
+                                    <td><span className={getStatusBadgeClass(item.marks_locked ? 'completed' : (item.has_offering === false ? 'pending' : 'active'))}>{item.marks_locked ? 'COMPLETED' : (item.has_offering === false ? 'AWAITING ENROLLMENT' : 'ACTIVE')}</span></td>
                                     {tab === 'completed' && (
                                         <td>
                                             <button type="button" className="action-btn view-btn" onClick={() => { setEditModal(item); setEditReason(''); }}>
@@ -120,35 +163,33 @@ export const TeacherSectionsPage = () => {
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
 
-            {editModal && (
-                <ModalPortal isOpen={!!editModal}>
-                    <div className="modal-overlay" onClick={() => setEditModal(null)}>
-                        <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 480 }}>
-                            <div className="modal-header">
-                                <h3>Request Marks Edit — {editModal.course_code}</h3>
-                                <button className="close-btn" onClick={() => setEditModal(null)}><XIcon /></button>
-                            </div>
-                            <div className="modal-body">
-                                <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
-                                    Admin approval unlocks this course for editing until you re-submit final marks.
-                                </p>
-                                <div className="field-group">
-                                    <label className="field-label">Reason <span className="required">*</span></label>
-                                    <textarea className="field-input field-textarea" rows={3} value={editReason}
-                                        onChange={e => setEditReason(e.target.value)}
-                                        placeholder="Explain why marks need correction..." />
-                                </div>
-                            </div>
-                            <div className="modal-footer">
-                                <button className="btn-secondary" onClick={() => setEditModal(null)}>Cancel</button>
-                                <button className="btn-primary" onClick={submitOfferingEditRequest} disabled={submittingEdit}>
-                                    {submittingEdit ? 'Submitting...' : 'Submit Request'}
-                                </button>
+            <ModalPortal isOpen={!!editModal} render={() => (
+                <div className="modal-overlay" onClick={() => setEditModal(null)}>
+                    <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 480 }}>
+                        <div className="modal-header">
+                            <h3>Request Marks Edit — {editModal.course_code}</h3>
+                            <button className="close-btn" onClick={() => setEditModal(null)}><XIcon /></button>
+                        </div>
+                        <div className="modal-body">
+                            <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
+                                Admin approval unlocks this course for editing until you re-submit final marks.
+                            </p>
+                            <div className="field-group">
+                                <label className="field-label">Reason <span className="required">*</span></label>
+                                <textarea className="field-input field-textarea" rows={3} value={editReason}
+                                    onChange={e => setEditReason(e.target.value)}
+                                    placeholder="Explain why marks need correction..." />
                             </div>
                         </div>
+                        <div className="modal-footer">
+                            <button className="btn-secondary" onClick={() => setEditModal(null)}>Cancel</button>
+                            <button className="btn-primary" onClick={submitOfferingEditRequest} disabled={submittingEdit}>
+                                {submittingEdit ? 'Submitting...' : 'Submit Request'}
+                            </button>
+                        </div>
                     </div>
-                </ModalPortal>
-            )}
+                </div>
+            )} />
         </div>
     );
 };
@@ -219,7 +260,7 @@ export const TeacherAttendancePage = () => {
 
     const handleSubmit = async () => {
         if (!selectedSection || !attendanceDate) {
-            alert('Section and date are required.');
+            alert('Course and date are required.');
             return;
         }
         const records = Object.keys(studentStatuses).map(stId => ({
@@ -244,7 +285,7 @@ export const TeacherAttendancePage = () => {
         }
     };
 
-    const { paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['course_code', 'faculty_name', 'topic_covered']);
+    const { search, setSearch, paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['course_code', 'course_name', 'topic_covered', 'faculty_name']);
 
     if (loading) return <LoadingSpinner />;
     return (
@@ -255,9 +296,10 @@ export const TeacherAttendancePage = () => {
                 <div className="table-toolbar">
                     <button className="btn-add" onClick={() => setShowModal(true)}><PlusIcon /> Mark Class Attendance</button>
                 </div>
+                <TableSearchBar search={search} onSearchChange={(v) => { setSearch(v); setPage(1); }} placeholder="Search course, topic..." />
                 <div className="data-table-wrapper">
                     <table className="data-table">
-                        <thead><tr><th>Sr#</th><th>Section / Course</th><th>Date</th><th>Lec#</th><th>Topic Covered</th></tr></thead>
+                        <thead><tr><th>Sr#</th><th>Course</th><th>Date</th><th>Lec#</th><th>Topic Covered</th></tr></thead>
                         <tbody>
                             {paginated.length === 0 ? <EmptyRow colSpan={5} icon={<ClipboardIcon size={20} />} title="No attendance sessions marked yet" /> : paginated.map((item, i) => (
                                 <tr key={i}>
@@ -274,9 +316,9 @@ export const TeacherAttendancePage = () => {
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
 
-            {showModal && (
-                <div className="modal-overlay">
-                    <div className="glass-modal" style={{ maxWidth: '700px', width: '90%' }}>
+            <ModalPortal isOpen={showModal} render={() => (
+                <div className="modal-overlay" onClick={() => setShowModal(false)}>
+                    <div className="glass-modal" style={{ maxWidth: '700px', width: '90%' }} onClick={e => e.stopPropagation()}>
                         <div className="modal-header">
                             <h3>Mark Session Attendance</h3>
                             <button className="close-btn" onClick={() => setShowModal(false)}><XIcon /></button>
@@ -284,9 +326,14 @@ export const TeacherAttendancePage = () => {
                         <div className="modal-body" style={{ maxHeight: '75vh', overflowY: 'auto' }}>
                             <div className="two-column-grid" style={{ marginBottom: '16px' }}>
                                 <div className="field-group">
-                                    <label className="field-label">Course Section</label>
+                                    <label className="field-label">Course</label>
                                     <select className="field-input field-select" value={selectedSection} onChange={e => setSelectedSection(e.target.value)}>
-                                        {sections.map(s => <option key={s.offering_id || s.section_id} value={s.offering_id || s.section_id}>{s.course_code} — {s.faculty_name || 'Course'}</option>)}
+                                        <option value="">Select course</option>
+                                        {sections.map(s => (
+                                            <option key={s.offering_id || s.section_id || s.course_id} value={s.offering_id || s.section_id || ''}>
+                                                {s.course_code} — {s.course_name || s.program_code || 'Course'}
+                                            </option>
+                                        ))}
                                     </select>
                                 </div>
                                 <div className="field-group">
@@ -350,7 +397,7 @@ export const TeacherAttendancePage = () => {
                         </div>
                     </div>
                 </div>
-            )}
+            )} />
         </div>
     );
 };
@@ -514,7 +561,7 @@ export const TeacherExaminationsPage = () => {
     };
 
     const activeSections = sections.filter(s => s.is_active && !s.marks_locked);
-    const { paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['exam_name']);
+    const { search, setSearch, paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['exam_name', 'course_code']);
     if (loading) return <LoadingSpinner />;
     return (
         <div className="page-container fade-in">
@@ -538,6 +585,7 @@ export const TeacherExaminationsPage = () => {
                         ))}
                     </div>
                 )}
+                <TableSearchBar search={search} onSearchChange={(v) => { setSearch(v); setPage(1); }} placeholder="Search exam, course..." />
                 <div className="data-table-wrapper">
                     <table className="data-table">
                         <thead><tr><th>Sr#</th><th>Exam</th><th>Course</th><th>Type</th><th>Total Marks</th><th>Action</th></tr></thead>
@@ -554,8 +602,7 @@ export const TeacherExaminationsPage = () => {
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
 
-            {showMarksModal && selectedExam && (
-                <ModalPortal isOpen={showMarksModal}>
+            <ModalPortal isOpen={showMarksModal && !!selectedExam} render={() => (
                 <div className="modal-overlay" onClick={() => setShowMarksModal(false)}>
                     <div className="glass-modal" style={{ maxWidth: '650px', width: '90%' }}>
                         <div className="modal-header">
@@ -612,11 +659,9 @@ export const TeacherExaminationsPage = () => {
                         </div>
                     </div>
                 </div>
-                </ModalPortal>
-            )}
+            )} />
 
-            {showContinuousModal && (
-                <ModalPortal isOpen={showContinuousModal}>
+            <ModalPortal isOpen={showContinuousModal} render={() => (
                     <div className="modal-overlay" onClick={() => setShowContinuousModal(false)}>
                         <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 480 }}>
                             <div className="modal-header">
@@ -668,11 +713,9 @@ export const TeacherExaminationsPage = () => {
                             </div>
                         </div>
                     </div>
-                </ModalPortal>
-            )}
+            )} />
 
-            {editRequestModal && (
-                <ModalPortal isOpen={!!editRequestModal}>
+            <ModalPortal isOpen={!!editRequestModal} render={() => (
                 <div className="modal-overlay" onClick={() => setEditRequestModal(null)}>
                     <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 480 }}>
                         <div className="modal-header">
@@ -707,8 +750,7 @@ export const TeacherExaminationsPage = () => {
                         </div>
                     </div>
                 </div>
-                </ModalPortal>
-            )}
+            )} />
         </div>
     );
 };
@@ -717,25 +759,39 @@ export const TeacherNotificationsPage = () => {
     const { token } = useAuth();
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [selected, setSelected] = useState(null);
     useEffect(() => { if (token) listNotifications(token).then(d => setItems(normalizeList(d))).catch(console.error).finally(() => setLoading(false)); }, [token]);
-    const { paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['title']);
+    const { search, setSearch, paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['title', 'message']);
     if (loading) return <LoadingSpinner />;
     return (
         <div className="page-container fade-in">
             <PageHeader breadcrumb="DASHBOARD > NOTIFICATIONS" title="Notifications" />
             <div className="form-card">
+                <TableSearchBar search={search} onSearchChange={(v) => { setSearch(v); setPage(1); }} placeholder="Search notifications..." />
                 <div className="data-table-wrapper">
                     <table className="data-table">
-                        <thead><tr><th>Sr#</th><th>Title</th><th>Date</th><th>Read</th></tr></thead>
+                        <thead><tr><th>Sr#</th><th>Title</th><th>Preview</th><th>Date</th><th>Read</th></tr></thead>
                         <tbody>
-                            {paginated.length === 0 ? <EmptyRow colSpan={4} icon={<BellIcon size={20} />} title="No notifications" /> : paginated.map((item, i) => (
-                                <tr key={i}><td>{(page-1)*pageSize+i+1}</td><td>{item.title || item.subject || '—'}</td><td>{formatDate(item.created_at)}</td><td>{item.is_read ? 'Yes' : 'No'}</td></tr>
+                            {paginated.length === 0 ? <EmptyRow colSpan={5} icon={<BellIcon size={20} />} title="No notifications" /> : paginated.map((item, i) => (
+                                <tr key={i} style={{ cursor: 'pointer' }} onClick={() => setSelected(item)}>
+                                    <td>{(page-1)*pageSize+i+1}</td><td>{item.title || item.subject || '—'}</td>
+                                    <td>{(item.message || '').substring(0, 50)}...</td>
+                                    <td>{formatDate(item.created_at)}</td><td>{item.is_read ? 'Yes' : 'No'}</td>
+                                </tr>
                             ))}
                         </tbody>
                     </table>
                 </div>
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
+            <ModalPortal isOpen={!!selected} render={() => (
+                <div className="modal-overlay" onClick={() => setSelected(null)}>
+                    <div className="glass-modal" onClick={e => e.stopPropagation()}>
+                        <div className="modal-header"><h3>{selected?.title || 'Notification'}</h3><button type="button" className="close-btn" onClick={() => setSelected(null)}><XIcon /></button></div>
+                        <div className="modal-body"><p style={{ color: 'var(--text-secondary)' }}>{formatDate(selected?.created_at)}</p><p style={{ whiteSpace: 'pre-wrap' }}>{selected?.message}</p></div>
+                    </div>
+                </div>
+            )} />
         </div>
     );
 };
@@ -850,9 +906,9 @@ export const TeacherAnnouncementsPage = () => {
                     </table>
                 </div>
             </div>
-            {showModal && (
-                <div className="modal-overlay">
-                    <div className="glass-modal">
+            <ModalPortal isOpen={showModal} render={() => (
+                <div className="modal-overlay" onClick={() => setShowModal(false)}>
+                    <div className="glass-modal" onClick={e => e.stopPropagation()}>
                         <div className="modal-header"><h3>Create Announcement</h3><button className="close-btn" onClick={() => setShowModal(false)}><XIcon /></button></div>
                         <div className="modal-body">
                             <div className="field-group"><label className="field-label">Title</label><input className="field-input" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} /></div>
@@ -877,7 +933,7 @@ export const TeacherAnnouncementsPage = () => {
                         </div>
                     </div>
                 </div>
-            )}
+            )} />
         </div>
     );
 };

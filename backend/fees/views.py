@@ -4,19 +4,24 @@ from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from accounts.permissions import require_permission, require_any_permission
+from accounts.permissions import require_permission, require_any_permission, IsFinanceOfficer
 from students.models import Student
-from .models import FeeStructure, Challan, Payment, Scholarship
-from .serializers import FeeStructureSerializer, ChallanSerializer, PaymentSerializer, ScholarshipSerializer
+from .models import FeeStructure, Challan, Payment
+from .serializers import FeeStructureSerializer, ChallanSerializer, PaymentSerializer
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated, require_any_permission('fees.view_fees', 'fees.manage_fees')])
+@permission_classes([IsAuthenticated, require_any_permission('fees.manage_fees', 'fees.view_fees')])
 def list_fee_structures(request):
-    structures = FeeStructure.objects.select_related('program').all()
+    structures = FeeStructure.objects.select_related('program', 'program__department').all().order_by(
+        'program__department__department_name', 'program__program_name', 'semester_number', '-effective_from',
+    )
     program = request.query_params.get('program')
+    fee_type = request.query_params.get('fee_type')
     if program:
         structures = structures.filter(program__program_id=program)
+    if fee_type:
+        structures = structures.filter(fee_type=fee_type)
     return Response(FeeStructureSerializer(structures, many=True).data)
 
 
@@ -28,6 +33,17 @@ def create_fee_structure(request):
         serializer.save()
         return Response(serializer.data, status=status.HTTP_201_CREATED)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+@api_view(['DELETE'])
+@permission_classes([IsAuthenticated, require_permission('fees.manage_fees')])
+def delete_fee_structure(request, structure_id):
+    try:
+        structure = FeeStructure.objects.get(structure_id=structure_id)
+    except FeeStructure.DoesNotExist:
+        return Response({'error': 'Fee structure not found.'}, status=status.HTTP_404_NOT_FOUND)
+    structure.delete()
+    return Response({'message': 'Fee structure deleted.'})
 
 
 @api_view(['GET'])
@@ -44,7 +60,7 @@ def my_challans(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated, require_permission('fees.manage_fees')])
+@permission_classes([IsAuthenticated, IsFinanceOfficer])
 def generate_challan(request):
     serializer = ChallanSerializer(data=request.data)
     if serializer.is_valid():
@@ -58,7 +74,7 @@ def generate_challan(request):
 
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated, require_permission('fees.manage_fees')])
+@permission_classes([IsAuthenticated, IsFinanceOfficer])
 def list_challans(request):
     challans = Challan.objects.select_related('student', 'semester').all()
     student = request.query_params.get('student')
@@ -71,7 +87,7 @@ def list_challans(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated, require_permission('fees.manage_fees')])
+@permission_classes([IsAuthenticated, IsFinanceOfficer])
 def record_payment(request):
     challan_id = request.data.get('challan')
     try:
@@ -96,25 +112,8 @@ def record_payment(request):
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
-@api_view(['GET', 'POST'])
-@permission_classes([IsAuthenticated, require_permission('fees.manage_fees')])
-def scholarships(request):
-    if request.method == 'GET':
-        student = request.query_params.get('student')
-        qs = Scholarship.objects.select_related('student', 'semester').filter(is_active=True)
-        if student:
-            qs = qs.filter(student__student_id=student)
-        return Response(ScholarshipSerializer(qs, many=True).data)
-
-    serializer = ScholarshipSerializer(data=request.data)
-    if serializer.is_valid():
-        serializer.save(awarded_by=request.user)
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-
 @api_view(['GET'])
-@permission_classes([IsAuthenticated, require_permission('fees.manage_fees')])
+@permission_classes([IsAuthenticated, IsFinanceOfficer])
 def list_payments(request):
     qs = Payment.objects.select_related('student', 'challan', 'verified_by').order_by('-created_at')
     verified = request.query_params.get('verified')
@@ -126,7 +125,7 @@ def list_payments(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated, require_permission('fees.manage_fees')])
+@permission_classes([IsAuthenticated, IsFinanceOfficer])
 def verify_payment(request, payment_id):
     try:
         payment = Payment.objects.select_related('challan').get(payment_id=payment_id)
@@ -152,7 +151,7 @@ def verify_payment(request, payment_id):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated, require_permission('fees.manage_fees')])
+@permission_classes([IsAuthenticated, IsFinanceOfficer])
 def generate_semester_challans(request):
     """Generate fee challans for all active students in a semester."""
     semester_id = request.data.get('semester_id')
@@ -194,7 +193,7 @@ def generate_semester_challans(request):
 
 
 def _user_is_finance(user):
-    return user.user_type in ('finance_officer', 'admin') or user.is_superuser
+    return user.user_type == 'finance_officer' or user.is_superuser
 
 
 @api_view(['GET'])
@@ -226,25 +225,32 @@ def finance_dashboard(request):
         return Response({'error': 'Finance officer access only.'}, status=status.HTTP_403_FORBIDDEN)
 
     from admissions.models import AdmissionApplication
+
+    semester_id = request.query_params.get('semester')
+    dept_id = request.query_params.get('department')
+    program_id = request.query_params.get('program')
+    sem_num = request.query_params.get('curriculum_semester')
+
     new_admissions = AdmissionApplication.objects.filter(
         status='challan_pending',
-    ).select_related('applicant__user', 'program').order_by('-created_at')
+    ).select_related('applicant__user', 'program', 'program__department').order_by('-created_at')
+
+    if dept_id:
+        new_admissions = new_admissions.filter(program__department__department_id=dept_id)
+    if program_id:
+        new_admissions = new_admissions.filter(program__program_id=program_id)
 
     admissions_rows = [{
         'application_id': app.id,
         'application_number': app.application_number,
         'applicant_name': app.applicant.user.username if app.applicant_id else '',
         'program_name': app.program.program_name if app.program_id else '—',
+        'department_name': app.program.department.department_name if app.program_id and app.program.department_id else '—',
         'challan_number': app.admission_challan_number,
         'challan_amount': str(app.admission_challan_amount or ''),
         'challan_paid': app.challan_paid,
         'status': app.status,
     } for app in new_admissions]
-
-    semester_id = request.query_params.get('semester')
-    dept_id = request.query_params.get('department')
-    program_id = request.query_params.get('program')
-    sem_num = request.query_params.get('curriculum_semester')
 
     students = Student.objects.filter(status='active').select_related(
         'user', 'program', 'program__department',
@@ -365,4 +371,15 @@ def mark_student_challan_paid(request, challan_id):
         challan.amount_paid = 0
         challan.status = 'pending'
     challan.save(update_fields=['amount_paid', 'status'])
-    return Response({'message': f'Challan marked {"paid" if paid else "unpaid"}.'})
+
+    enrollment_result = None
+    if paid:
+        from enrollments.promotion import enroll_student_for_semester
+        enrollment_result = enroll_student_for_semester(
+            challan.student, challan.semester, performed_by=request.user,
+        )
+
+    return Response({
+        'message': f'Challan marked {"paid" if paid else "unpaid"}.',
+        'enrollment': enrollment_result,
+    })

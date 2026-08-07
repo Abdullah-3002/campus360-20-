@@ -30,6 +30,14 @@ const Navbar = () => {
         }
     };
 
+    const scrollToSection = (sectionId) => {
+        if (location.pathname === '/') {
+            document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
+        } else {
+            navigate(`/#${sectionId}`);
+        }
+    };
+
     return (
         <nav className={`landing-nav${isScrolled ? ' scrolled' : ''}`}>
             <div className="container nav-container">
@@ -40,19 +48,21 @@ const Navbar = () => {
                 <ul className="nav-links">
                     <li><a href="#top" onClick={(e) => { e.preventDefault(); goHome(); }}>Home</a></li>
                     <li className="dropdown">
-                        <a href="#about" onClick={(e) => e.preventDefault()}>About <span className="arrow">▼</span></a>
+                        <a href="#about" onClick={(e) => { e.preventDefault(); scrollToSection('about'); }}>About <span className="arrow">▼</span></a>
                         <ul className="dropdown-menu">
                             <li><Link to="/history">History</Link></li>
+                            <li><a href="#about" onClick={(e) => { e.preventDefault(); scrollToSection('about'); }}>Our University</a></li>
                         </ul>
                     </li>
                     <li className="dropdown">
-                        <a href="#admission" onClick={(e) => e.preventDefault()}>Admission <span className="arrow">▼</span></a>
+                        <a href="#admission" onClick={(e) => { e.preventDefault(); scrollToSection('features'); }}>Admission <span className="arrow">▼</span></a>
                         <ul className="dropdown-menu">
-                            <li><a href="#" onClick={(e) => { e.preventDefault(); alert("Undergraduate Programs coming soon!"); }}>Undergraduate Programs</a></li>
-                            <li><a href="#" onClick={(e) => { e.preventDefault(); alert("Postgraduate Programs coming soon!"); }}>Postgraduate Programs</a></li>
+                            <li><Link to="/signup">Undergraduate Programs</Link></li>
+                            <li><Link to="/signup">Postgraduate Programs</Link></li>
+                            <li><Link to="/signup">Apply Online</Link></li>
                         </ul>
                     </li>
-                    <li><a href="#contact" onClick={(e) => { e.preventDefault(); document.getElementById('footer')?.scrollIntoView(); }}>Contact</a></li>
+                    <li><a href="#contact" onClick={(e) => { e.preventDefault(); scrollToSection('footer'); }}>Contact</a></li>
                 </ul>
                 <div className="auth-buttons">
                     <ThemeToggle showLabel />

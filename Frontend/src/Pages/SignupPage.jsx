@@ -1,7 +1,8 @@
 // src/pages/SignupPage.jsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { registerUser } from '../services/authService';
+import { getPublicAdmissionSettings } from '../services/admissionService';
 import { UserIcon, CalendarIcon, MailIcon, LockIcon, EyeIcon, EyeOffIcon } from '../Icons';
 import PasswordValidation from '../components/PasswordValidation';
 import { 
@@ -16,6 +17,8 @@ import {
 
 const SignupPage = () => {
     const navigate = useNavigate();
+    const [admissionsOpen, setAdmissionsOpen] = useState(true);
+    const [settingsLoading, setSettingsLoading] = useState(true);
     const [formData, setFormData] = useState({ 
         firstName: '', lastName: '', gender: '', dob: '', cnic: '', phone: '', username: '', email: '', password: '', confirm: '' 
     });
@@ -25,6 +28,21 @@ const SignupPage = () => {
     const [showConfirmPassword, setShowConfirmPassword] = useState(false);
     const [passwordFocused, setPasswordFocused] = useState(false);
     const [confirmPasswordError, setConfirmPasswordError] = useState('');
+
+    useEffect(() => {
+        let active = true;
+        getPublicAdmissionSettings()
+            .then((data) => {
+                if (active) setAdmissionsOpen(data?.is_open !== false);
+            })
+            .catch(() => {
+                if (active) setAdmissionsOpen(true);
+            })
+            .finally(() => {
+                if (active) setSettingsLoading(false);
+            });
+        return () => { active = false; };
+    }, []);
 
     
     const handleFirstNameChange = (e) => {
@@ -108,19 +126,91 @@ const SignupPage = () => {
                 formData.username,
                 formData.email,
                 formData.password,
-                formData.confirm
+                formData.confirm,
+                {
+                    firstName: formData.firstName,
+                    lastName: formData.lastName,
+                    gender: formData.gender,
+                    dob: formData.dob,
+                    cnic: formData.cnic,
+                    phone: formData.phone,
+                }
             );
             alert('Account created! Please log in.');
             navigate('/login');
         } catch (error) {
-            if (error.response?.data?.email)
-                alert('This email is already registered.');
-            else if (error.response?.data?.username)
-                alert('This username is already taken.');
-            else
-                alert('Registration failed. Check Django is running.');
+            const data = error.response?.data;
+            if (data?.email) {
+                alert(Array.isArray(data.email) ? data.email[0] : data.email);
+            } else if (data?.username) {
+                alert(Array.isArray(data.username) ? data.username[0] : data.username);
+            } else if (data?.confirm_password) {
+                alert(Array.isArray(data.confirm_password) ? data.confirm_password[0] : data.confirm_password);
+            } else if (data?.password) {
+                alert(Array.isArray(data.password) ? data.password[0] : data.password);
+            } else if (data?.error) {
+                alert(data.error);
+            } else if (data?.message) {
+                alert(data.message);
+            } else if (data && typeof data === 'object') {
+                const msg = Object.entries(data)
+                    .map(([k, v]) => `${k}: ${Array.isArray(v) ? v[0] : v}`)
+                    .join('\n');
+                alert(msg || 'Registration failed. Please try again.');
+            } else if (error.message === 'Network Error') {
+                alert('Cannot reach the server. Make sure Django is running.');
+            } else {
+                alert('Registration failed. Please try again.');
+            }
         }
     };
+
+    if (settingsLoading) {
+        return (
+            <div className="auth-page" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}>
+                <p>Loading...</p>
+            </div>
+        );
+    }
+
+    if (!admissionsOpen) {
+        return (
+            <div className="auth-page">
+                <div className="auth-split-container fade-in">
+                    <div className="auth-left-panel">
+                        <div className="auth-left-content" style={{ textAlign: 'center' }}>
+                            <h1 style={{ fontSize: '3rem', textShadow: '0 4px 10px rgba(0,0,0,0.3)' }}>Admission Closed</h1>
+                            <p style={{ marginTop: '20px', maxWidth: '320px' }}>
+                                New registrations are not being accepted at this time.
+                            </p>
+                        </div>
+                    </div>
+                    <div className="auth-right-panel" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px' }}>
+                        <div className="form-card" style={{ maxWidth: '480px', width: '100%', textAlign: 'center', padding: '48px 32px' }}>
+                            <div style={{
+                                width: '72px', height: '72px', borderRadius: '50%',
+                                background: '#fff7ed', color: '#ea580c',
+                                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                margin: '0 auto 24px', fontSize: '2rem', fontWeight: '700',
+                            }}>
+                                !
+                            </div>
+                            <h1 style={{ fontSize: '1.5rem', marginBottom: '12px' }}>Admission Closed</h1>
+                            <p style={{ color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: '24px' }}>
+                                Admissions are not open at this time. You cannot register a new account. Please contact the university admissions office for more information.
+                            </p>
+                            <button type="button" className="login-beautiful-btn" onClick={() => navigate('/login')} style={{ marginBottom: '12px' }}>
+                                Back to Sign In
+                            </button>
+                            <button type="button" className="back-home-btn" onClick={() => navigate('/')}>
+                                ← Back to Home
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="auth-page">

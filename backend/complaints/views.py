@@ -73,7 +73,7 @@ def list_all_complaints(request):
     status_filter = request.query_params.get('status')
     active_only = request.query_params.get('active') == 'true'
     if active_only:
-        qs = qs.exclude(status='resolved')
+        qs = qs.exclude(status__in=['resolved', 'rejected', 'closed'])
     if status_filter:
         qs = qs.filter(status=status_filter)
     return Response(ComplaintSerializer(qs, many=True).data)
@@ -90,18 +90,30 @@ def admin_update_complaint_status(request, complaint_id):
     new_status = request.data.get('status')
     admin_response = request.data.get('admin_response', '').strip()
 
-    if new_status not in ('in_progress', 'resolved'):
-        return Response({'error': 'Status must be in_progress (under review) or resolved.'}, status=status.HTTP_400_BAD_REQUEST)
+    if complaint.status in ('resolved', 'rejected', 'closed'):
+        return Response({'error': 'This complaint is closed and cannot be modified.'}, status=status.HTTP_400_BAD_REQUEST)
 
-    if new_status == 'resolved' and not admin_response:
-        return Response({'error': 'Admin response message is required when resolving a complaint.'}, status=status.HTTP_400_BAD_REQUEST)
+    if new_status not in ('in_progress', 'resolved', 'rejected'):
+        return Response({'error': 'Status must be in_progress, resolved, or rejected.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    if new_status in ('resolved', 'rejected') and not admin_response:
+        return Response({'error': 'A response message is required when resolving or rejecting.'}, status=status.HTTP_400_BAD_REQUEST)
 
     old_status = complaint.status
     complaint.status = new_status
-    if new_status == 'resolved':
+    if new_status in ('resolved', 'rejected'):
         complaint.admin_response = admin_response
         complaint.resolved_at = timezone.now()
         complaint.save(update_fields=['status', 'admin_response', 'resolved_at'])
+        thread, _ = CommunicationThread.objects.get_or_create(
+            complaint=complaint,
+            defaults={'subject': complaint.subject, 'created_by': request.user},
+        )
+        Message.objects.create(
+            thread=thread,
+            sender=request.user,
+            message_text=admin_response,
+        )
     else:
         complaint.save(update_fields=['status'])
 
@@ -210,6 +222,10 @@ def complaint_thread(request, complaint_id):
     if not can_use_complaint_thread(request.user, complaint):
         return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
+    message_text = (request.data.get('message_text') or '').strip()
+    if not message_text:
+        return Response({'error': 'Message text is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
     thread, _ = CommunicationThread.objects.get_or_create(
         complaint=complaint,
         defaults={'subject': complaint.subject, 'created_by': request.user}
@@ -217,7 +233,7 @@ def complaint_thread(request, complaint_id):
     message = Message.objects.create(
         thread=thread,
         sender=request.user,
-        message_text=request.data.get('message_text', '')
+        message_text=message_text,
     )
     return Response(MessageSerializer(message).data, status=status.HTTP_201_CREATED)
 
@@ -241,11 +257,14 @@ def submit_feedback(request, complaint_id):
         )
 
     # Optional: Only allow feedback on resolved/closed complaints
-    if complaint.status not in ['resolved', 'closed']:
+    if complaint.status not in ['resolved', 'closed', 'rejected']:
         return Response(
-            {'error': 'Feedback can only be submitted for resolved or closed complaints.'},
+            {'error': 'Feedback can only be submitted for resolved or rejected complaints.'},
             status=status.HTTP_400_BAD_REQUEST
         )
+
+    if Feedback.objects.filter(complaint=complaint, user=request.user).exists():
+        return Response({'error': 'You have already submitted feedback for this complaint.'}, status=status.HTTP_400_BAD_REQUEST)
 
     serializer = FeedbackSerializer(data=request.data)
     if serializer.is_valid():

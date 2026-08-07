@@ -10,8 +10,7 @@ from datetime import date, timedelta
 
 UNIVERSITY_NAME = 'Campus360 University'
 UNIVERSITY_TAGLINE = 'Excellence in Education'
-BANK_NAME = 'Allied Bank Limited — Campus Branch'
-BANK_ACCOUNT = 'Campus360 Admissions Account'
+ADMISSION_FEE_LABEL = 'Admission Fee'
 
 
 def _fmt_amount(amount) -> str:
@@ -20,16 +19,29 @@ def _fmt_amount(amount) -> str:
 
 
 def build_challan_payload(application, applicant) -> dict:
-    program = application.program
+    from admissions.models import ProgramPreference
+
     issue = application.submitted_at.date() if application.submitted_at else date.today()
     due = issue + timedelta(days=14)
-    amount = application.admission_challan_amount or program.fee_per_semester or Decimal('0')
+    amount = application.admission_challan_amount or Decimal('15000')
+
+    preferences = ProgramPreference.objects.filter(
+        application=application,
+    ).select_related('program', 'program__department').order_by('preference_order')
+
+    preferences_list = [
+        {
+            'order': p.preference_order,
+            'program_name': p.program.program_name,
+            'program_code': p.program.program_code,
+            'department_name': p.program.department.department_name if p.program.department_id else '—',
+        }
+        for p in preferences
+    ]
 
     return {
         'university_name': UNIVERSITY_NAME,
         'university_tagline': UNIVERSITY_TAGLINE,
-        'bank_name': BANK_NAME,
-        'bank_account': BANK_ACCOUNT,
         'challan_number': application.admission_challan_number,
         'application_number': application.application_number,
         'applicant_name': f'{applicant.first_name} {applicant.last_name}'.strip(),
@@ -37,20 +49,25 @@ def build_challan_payload(application, applicant) -> dict:
         'cnic': applicant.cnic or '—',
         'phone': applicant.phone or '—',
         'email': applicant.user.email if applicant.user_id else '—',
-        'program_name': program.program_name,
-        'program_code': program.program_code,
-        'department_name': program.department.department_name if program.department_id else '—',
-        'degree_level': program.degree_level,
-        'fee_label': 'Admission / First Semester Fee',
+        'program_name': application.program.program_name if application.program_id else '—',
+        'program_code': application.program.program_code if application.program_id else '—',
+        'department_name': (
+            application.program.department.department_name
+            if application.program_id and application.program.department_id else '—'
+        ),
+        'degree_level': application.program.degree_level if application.program_id else '—',
+        'fee_label': ADMISSION_FEE_LABEL,
         'amount': amount,
         'amount_display': _fmt_amount(amount),
         'issue_date': issue.isoformat(),
         'due_date': due.isoformat(),
+        'preferences': preferences_list,
+        'is_admission_challan': True,
         'instructions': [
-            'Pay this amount at any designated bank branch using this challan.',
-            'Keep the bank-stamped paid copy safe.',
-            'Upload a clear photo of the paid challan in your applicant portal.',
-            'Ensure challan number, amount, and bank stamp are visible in the upload.',
+            'This is your admission fee challan.',
+            'Pay the amount at the university finance office.',
+            'Finance will confirm payment in the system — no upload required.',
+            'Keep your challan number for reference.',
         ],
     }
 
@@ -120,7 +137,6 @@ def generate_challan_pdf(payload: dict) -> bytes:
     meta_rows = [
         [label('Challan No.'), value(payload['challan_number']), label('Application No.'), value(payload['application_number'])],
         [label('Issue Date'), value(payload['issue_date']), label('Due Date'), value(payload['due_date'])],
-        [label('Bank'), value(payload['bank_name']), label('Account'), value(payload['bank_account'])],
     ]
     meta_table = Table(meta_rows, colWidths=four_col, repeatRows=0)
     meta_table.setStyle(TableStyle([
@@ -140,9 +156,7 @@ def generate_challan_pdf(payload: dict) -> bytes:
     applicant_rows = [
         [label('Full Name'), value(payload['applicant_name']), label('Father Name'), value(payload['father_name'])],
         [label('CNIC'), value(payload['cnic']), label('Phone'), value(payload['phone'])],
-        [label('Email'), value(payload['email']), label('Program Code'), value(payload['program_code'])],
-        [label('Program'), value(payload['program_name']), label('Department'), value(payload['department_name'])],
-        [label('Degree Level'), value(payload['degree_level']), label('Fee Type'), value(payload['fee_label'])],
+        [label('Email'), value(payload['email']), label('Fee Type'), value(payload['fee_label'])],
     ]
     app_table = Table(applicant_rows, colWidths=four_col)
     app_table.setStyle(TableStyle([
@@ -155,7 +169,30 @@ def generate_challan_pdf(payload: dict) -> bytes:
         ('RIGHTPADDING', (0, 0), (-1, -1), 4),
     ]))
     story.append(app_table)
-    story.append(Spacer(1, 12))
+    story.append(Spacer(1, 10))
+
+    prefs = payload.get('preferences') or []
+    if prefs:
+        story.append(Paragraph('Program Preferences', section_style))
+        pref_rows = [[label('Order'), label('Program'), label('Code'), label('Department')]]
+        for p in prefs:
+            pref_rows.append([
+                value(str(p.get('order', ''))),
+                value(p.get('program_name', '')),
+                value(p.get('program_code', '')),
+                value(p.get('department_name', '')),
+            ])
+        pref_table = Table(pref_rows, colWidths=four_col)
+        pref_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#eef2ff')),
+            ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor('#cbd5e1')),
+            ('INNERGRID', (0, 0), (-1, -1), 0.25, colors.HexColor('#e2e8f0')),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ]))
+        story.append(pref_table)
+        story.append(Spacer(1, 10))
 
     amount_table = Table(
         [[Paragraph(
@@ -168,8 +205,6 @@ def generate_challan_pdf(payload: dict) -> bytes:
         ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#1e3a8a')),
         ('TOPPADDING', (0, 0), (-1, -1), 10),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
-        ('LEFTPADDING', (0, 0), (-1, -1), 8),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 8),
     ]))
     story.append(amount_table)
     story.append(Spacer(1, 10))
@@ -180,18 +215,15 @@ def generate_challan_pdf(payload: dict) -> bytes:
         story.append(Paragraph(f'• {line}', instr_style))
 
     story.append(Spacer(1, 12))
-    sig_w = usable_w / 3
+    sig_w = usable_w / 2
     sig_table = Table([
-        [label('Bank Stamp & Signature'), label('Applicant Signature'), label('Accounts Office')],
-        ['', '', ''],
-    ], colWidths=[sig_w, sig_w, sig_w], rowHeights=[10 * mm, 20 * mm])
+        [label('Applicant Signature'), label('Finance Office')],
+        ['', ''],
+    ], colWidths=[sig_w, sig_w], rowHeights=[10 * mm, 20 * mm])
     sig_table.setStyle(TableStyle([
         ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor('#94a3b8')),
         ('INNERGRID', (0, 0), (-1, -1), 0.25, colors.HexColor('#cbd5e1')),
         ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-        ('VALIGN', (0, 0), (-1, 0), 'MIDDLE'),
-        ('TOPPADDING', (0, 0), (-1, -1), 4),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
     ]))
     story.append(sig_table)
 

@@ -5,7 +5,8 @@ import {
     adminUpdateComplaintStatus, getComplaintThread, postComplaintMessage,
 } from '../../../services/complaintsService';
 import { normalizeList } from '../../../services/api';
-import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass } from '../../shared/helpers';
+import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass, TableSearchBar } from '../../shared/helpers';
+import ModalPortal from '../../shared/ModalPortal';
 import { PlusIcon, BellIcon, XIcon } from '../../Icons';
 
 const ComplaintsListingPage = () => {
@@ -55,10 +56,15 @@ const ComplaintsListingPage = () => {
 
     const openComplaintReview = (item) => {
         setSelectedComplaint(item);
-        setStatusForm({ status: 'in_progress', admin_response: '' });
+        setStatusForm({
+            status: item.status === 'rejected' ? 'rejected' : item.status === 'resolved' ? 'resolved' : 'in_progress',
+            admin_response: item.admin_response || '',
+        });
         setNewMessage('');
         loadThread(item.complaint_id);
     };
+
+    const isClosedComplaint = selectedComplaint && ['resolved', 'rejected', 'closed'].includes(selectedComplaint.status);
 
     const closeComplaintReview = () => {
         setSelectedComplaint(null);
@@ -81,8 +87,10 @@ const ComplaintsListingPage = () => {
     };
 
     const displayedComplaints = complaintTab === 'active'
-        ? complaints.filter(c => c.status !== 'resolved')
-        : complaints;
+        ? complaints.filter(c => !['resolved', 'rejected', 'closed'].includes(c.status))
+        : complaintTab === 'rejected'
+            ? complaints.filter(c => c.status === 'rejected')
+            : complaints;
 
     const currentData = activeTab === 'complaints' ? displayedComplaints : categories;
     const searchFields = activeTab === 'complaints' ? ['subject', 'status', 'category_name'] : ['category_name'];
@@ -103,6 +111,10 @@ const ComplaintsListingPage = () => {
         if (!selectedComplaint) return;
         if (statusForm.status === 'resolved' && !statusForm.admin_response.trim()) {
             alert('Please write a response message when resolving.');
+            return;
+        }
+        if (statusForm.status === 'rejected' && !statusForm.admin_response.trim()) {
+            alert('Please write a reason when rejecting.');
             return;
         }
         try {
@@ -127,8 +139,9 @@ const ComplaintsListingPage = () => {
             </div>
             {activeTab === 'complaints' && (
                 <div className="application-tabs" style={{ marginBottom: '12px' }}>
-                    <button className={`app-tab ${complaintTab === 'active' ? 'active' : ''}`} onClick={() => setComplaintTab('active')}>Active Complaints</button>
-                    <button className={`app-tab ${complaintTab === 'all' ? 'active' : ''}`} onClick={() => setComplaintTab('all')}>All Complaints</button>
+                    <button className={`app-tab ${complaintTab === 'active' ? 'active' : ''}`} onClick={() => setComplaintTab('active')}>Active</button>
+                    <button className={`app-tab ${complaintTab === 'rejected' ? 'active' : ''}`} onClick={() => setComplaintTab('rejected')}>Rejected</button>
+                    <button className={`app-tab ${complaintTab === 'all' ? 'active' : ''}`} onClick={() => setComplaintTab('all')}>All</button>
                 </div>
             )}
             <div className="form-card">
@@ -136,6 +149,10 @@ const ComplaintsListingPage = () => {
                     <div className="table-toolbar">
                         <button className="btn-add" onClick={() => setShowModal(true)}><PlusIcon /> <span>Add Category</span></button>
                     </div>
+                )}
+                {(activeTab === 'complaints' || activeTab === 'categories') && (
+                    <TableSearchBar search={search} onSearchChange={(v) => { setSearch(v); setPage(1); }}
+                        placeholder={activeTab === 'complaints' ? 'Search subject, category...' : 'Search category...'} />
                 )}
                 <div className="data-table-wrapper">
                     {activeTab === 'complaints' ? (
@@ -179,72 +196,87 @@ const ComplaintsListingPage = () => {
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
 
-            {selectedComplaint && (
-                <div className="modal-overlay">
-                    <div className="glass-modal" style={{ maxWidth: '900px', width: '95%' }}>
-                        <div className="modal-header"><h3>{selectedComplaint.subject}</h3><button className="close-btn" onClick={closeComplaintReview}><XIcon /></button></div>
-                        <div className="modal-body" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
-                            <div>
-                                <p><strong>From:</strong> {selectedComplaint.submitted_by_username || 'Student'}</p>
-                                <p style={{ marginTop: '12px' }}>{selectedComplaint.description}</p>
-                                <div className="field-group" style={{ marginTop: '16px' }}>
-                                    <label className="field-label">Status</label>
-                                    <select className="field-input field-select" value={statusForm.status} onChange={e => setStatusForm({ ...statusForm, status: e.target.value })}>
-                                        <option value="in_progress">Under Review</option>
-                                        <option value="resolved">Resolved</option>
-                                    </select>
-                                </div>
-                                {statusForm.status === 'resolved' && (
-                                    <div className="field-group">
-                                        <label className="field-label">Response Message <span className="required">*</span></label>
-                                        <textarea className="field-input field-textarea" value={statusForm.admin_response} onChange={e => setStatusForm({ ...statusForm, admin_response: e.target.value })} />
-                                    </div>
-                                )}
-                                <button className="btn-primary" style={{ marginTop: '12px' }} onClick={handleStatusUpdate}>Update Status</button>
-                            </div>
+            <ModalPortal
+                isOpen={!!selectedComplaint}
+                render={() => (
+                <div className="modal-overlay" onClick={closeComplaintReview}>
+                    <div className="glass-modal glass-modal-lg" onClick={e => e.stopPropagation()}>
+                        <div className="modal-header">
+                            <h3>{selectedComplaint?.subject}</h3>
+                            <button type="button" className="close-btn" onClick={closeComplaintReview}><XIcon /></button>
+                        </div>
+                        <div className="modal-body">
+                            <p><strong>From:</strong> {selectedComplaint?.submitted_by_username || 'Student'}</p>
+                            <p style={{ marginTop: 8 }}><strong>Status:</strong> {selectedComplaint?.status?.toUpperCase()}</p>
+                            <p style={{ marginTop: 12 }}>{selectedComplaint?.description}</p>
 
-                            <div style={{ borderLeft: '1px solid var(--border-medium)', paddingLeft: '20px' }}>
-                                <h4 style={{ marginBottom: '12px' }}>Message Thread</h4>
-                                <div style={{ maxHeight: '280px', overflowY: 'auto', marginBottom: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                                    {threadLoading ? (
-                                        <LoadingSpinner message="Loading thread..." />
-                                    ) : (thread?.messages || []).length === 0 ? (
-                                        <p style={{ color: 'var(--text-secondary)', fontStyle: 'italic' }}>No messages yet.</p>
-                                    ) : (
-                                        (thread?.messages || []).map(msg => (
-                                            <div key={msg.message_id} style={{
-                                                padding: '10px 12px', borderRadius: '8px',
-                                                background: 'var(--bg-secondary)', border: '1px solid var(--border-medium)',
-                                            }}>
-                                                <div style={{ fontWeight: 600, fontSize: '0.85rem', marginBottom: '4px' }}>
-                                                    {msg.sender_username || 'User'}
-                                                    <span style={{ fontWeight: 400, marginLeft: '8px', color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
-                                                        {formatDate(msg.sent_at)}
-                                                    </span>
-                                                </div>
-                                                <div>{msg.message_text}</div>
-                                            </div>
-                                        ))
+                            {!isClosedComplaint && (
+                                <>
+                                    <div className="field-group" style={{ marginTop: 16 }}>
+                                        <label className="field-label">Update Status</label>
+                                        <select className="field-input field-select" value={statusForm.status} onChange={e => setStatusForm({ ...statusForm, status: e.target.value })}>
+                                            <option value="in_progress">Under Review</option>
+                                            <option value="resolved">Resolve</option>
+                                            <option value="rejected">Reject</option>
+                                        </select>
+                                    </div>
+                                    {(statusForm.status === 'resolved' || statusForm.status === 'rejected') && (
+                                        <div className="field-group">
+                                            <label className="field-label">Response Message <span className="required">*</span></label>
+                                            <textarea className="field-input field-textarea" rows={3} value={statusForm.admin_response} onChange={e => setStatusForm({ ...statusForm, admin_response: e.target.value })} />
+                                        </div>
                                     )}
+                                    <button type="button" className="btn-primary" style={{ marginTop: 12 }} onClick={handleStatusUpdate}>Submit Decision</button>
+                                </>
+                            )}
+
+                            {isClosedComplaint && selectedComplaint?.admin_response && (
+                                <div style={{ marginTop: 16, padding: 12, background: 'var(--bg-secondary)', borderRadius: 8 }}>
+                                    <strong>Admin Response:</strong>
+                                    <p style={{ marginTop: 6 }}>{selectedComplaint.admin_response}</p>
                                 </div>
-                                <div className="field-group">
-                                    <label className="field-label">Reply</label>
-                                    <textarea className="field-input field-textarea" rows={3} value={newMessage} onChange={e => setNewMessage(e.target.value)} placeholder="Write a message..." />
-                                </div>
-                                <button className="btn-secondary" onClick={handleSendMessage} disabled={sendingMessage || !newMessage.trim()}>
-                                    {sendingMessage ? 'Sending...' : 'Send Message'}
-                                </button>
+                            )}
+
+                            <h4 style={{ margin: '16px 0 8px' }}>Message Thread</h4>
+                            <div style={{ maxHeight: 220, overflowY: 'auto', marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                {threadLoading ? (
+                                    <LoadingSpinner message="Loading thread..." />
+                                ) : (thread?.messages || []).length === 0 ? (
+                                    <p style={{ color: 'var(--text-secondary)', fontStyle: 'italic' }}>No messages yet.</p>
+                                ) : (
+                                    (thread?.messages || []).map(msg => (
+                                        <div key={msg.message_id} style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--bg-secondary)', border: '1px solid var(--border-medium)' }}>
+                                            <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>
+                                                {msg.sender_username || 'User'}
+                                                <span style={{ fontWeight: 400, marginLeft: 8, color: 'var(--text-secondary)', fontSize: '0.75rem' }}>{formatDate(msg.sent_at)}</span>
+                                            </div>
+                                            <div>{msg.message_text}</div>
+                                        </div>
+                                    ))
+                                )}
                             </div>
+                            {!isClosedComplaint && (
+                                <>
+                                    <div className="field-group">
+                                        <label className="field-label">Reply</label>
+                                        <textarea className="field-input field-textarea" rows={2} value={newMessage} onChange={e => setNewMessage(e.target.value)} placeholder="Write a message..." />
+                                    </div>
+                                    <button type="button" className="btn-secondary" onClick={handleSendMessage} disabled={sendingMessage || !newMessage.trim()}>
+                                        {sendingMessage ? 'Sending...' : 'Send Message'}
+                                    </button>
+                                </>
+                            )}
                         </div>
                         <div className="modal-footer">
-                            <button className="btn-secondary" onClick={closeComplaintReview}>Close</button>
+                            <button type="button" className="btn-secondary" onClick={closeComplaintReview}>Close</button>
                         </div>
                     </div>
                 </div>
-            )}
+                )}
+            />
 
-            {showModal && (
-                <div className="modal-overlay">
+            <ModalPortal isOpen={showModal} render={() => (
+                <div className="modal-overlay" onClick={() => setShowModal(false)}>
                     <div className="glass-modal">
                         <div className="modal-header"><h3>Add Category</h3><button className="close-btn" onClick={() => setShowModal(false)}><XIcon /></button></div>
                         <div className="modal-body">
@@ -254,7 +286,7 @@ const ComplaintsListingPage = () => {
                         <div className="modal-footer"><button className="btn-secondary" onClick={() => setShowModal(false)}>Cancel</button><button className="btn-primary" onClick={handleCreateCategory} disabled={submitting}>{submitting ? 'Saving...' : 'Save'}</button></div>
                     </div>
                 </div>
-            )}
+            )} />
         </div>
     );
 };

@@ -9,12 +9,18 @@ export const loginUser = async (email, password) => {
     return response.data;
 };
 
-export const registerUser = async (username, email, password, confirmPassword) => {
+export const registerUser = async (username, email, password, confirmPassword, profile = {}) => {
     const response = await axios.post(`${BASE_URL}/auth/register/`, {
         username: username,
         email: email,
         password: password,
         confirm_password: confirmPassword,
+        first_name: profile.firstName || '',
+        last_name: profile.lastName || '',
+        gender: profile.gender || '',
+        date_of_birth: profile.dob || null,
+        cnic: profile.cnic || '',
+        phone: profile.phone || '',
     });
     return response.data;
 };
@@ -47,6 +53,14 @@ export const changePassword = async (oldPassword, newPassword, token) => {
 
 export const requestPasswordReset = async (email) => {
     const response = await axios.post(`${BASE_URL}/auth/password-reset/request/`, { email });
+    return response.data;
+};
+
+export const confirmPasswordReset = async (token, newPassword) => {
+    const response = await axios.post(`${BASE_URL}/auth/password-reset/confirm/`, {
+        token,
+        new_password: newPassword,
+    });
     return response.data;
 };
 

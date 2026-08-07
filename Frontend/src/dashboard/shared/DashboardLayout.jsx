@@ -22,6 +22,14 @@ const DashboardLayout = ({
     const userInfo = user || { username: 'User' };
     const displaySubLabel = sidebarSubLabel || userInfo.registration_number;
 
+    const getInitials = (name) => {
+        if (!name) return 'U';
+        const parts = name.trim().split(/\s+/);
+        if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+        return name.slice(0, 2).toUpperCase();
+    };
+    const initials = getInitials(userInfo.username);
+
     const toggleMenu = (key) => {
         setOpenMenus(prev => ({ ...prev, [key]: !prev[key] }));
     };
@@ -48,14 +56,9 @@ const DashboardLayout = ({
         <div className="dashboard-layout fade-in">
             <aside className="dashboard-sidebar">
                 <div className="sidebar-user-card compact-card">
-                    <img
-                        src={profileImage || '/student-avatar.jpg'}
-                        alt={userInfo.username}
-                        className="sidebar-avatar-compact"
-                        onError={(e) => {
-                            e.target.src = `https://ui-avatars.com/api/?name=${userInfo.username}&background=3B5BDB&color=fff`;
-                        }}
-                    />
+                    <div className="sidebar-avatar-compact avatar-initials" title={userInfo.username}>
+                        {initials}
+                    </div>
                     <div className="sidebar-user-info">
                         <div className="sidebar-user-id-compact">{userInfo.username}</div>
                         {displaySubLabel && (
@@ -128,15 +131,9 @@ const DashboardLayout = ({
                     <div className="header-right" style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                         <ThemeToggle showLabel />
                         <div className="header-profile" onClick={() => setProfileOpen(!profileOpen)}>
-                            <img
-                                src={profileImage || '/student-avatar.jpg'}
-                                alt={userInfo.username}
-                                title={userInfo.username}
-                                className="header-avatar"
-                                onError={(e) => {
-                                    e.target.src = `https://ui-avatars.com/api/?name=${userInfo.username}&background=3B5BDB&color=fff`;
-                                }}
-                            />
+                            <div className="header-avatar avatar-initials" title={userInfo.username}>
+                                {initials}
+                            </div>
                             <div className={`dropdown-menu ${profileOpen ? 'show' : ''}`}>
                                 <a href="#" className="dropdown-item" onClick={(e) => {
                                     e.preventDefault();

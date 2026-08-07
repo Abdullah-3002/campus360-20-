@@ -241,3 +241,19 @@ class AdmissionLog(models.Model):
 
     class Meta:
         db_table = 'admissions_log'
+
+
+class AdmissionSettings(models.Model):
+    """Singleton-style global admission window (one active row)."""
+    settings_id = models.AutoField(primary_key=True)
+    is_open = models.BooleanField(
+        default=True,
+        help_text='When False, new applicants see Admission Closed after signup.',
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'admission_settings'
+
+    def __str__(self):
+        return 'Admissions Open' if self.is_open else 'Admissions Closed'

@@ -70,7 +70,7 @@ export const prepareProfileForBackend = (profileData) => {
   const emergency = profileData.emergency || {};
   const guardian = profileData.guardian || {};
 
-  return {
+  const payload = {
     first_name: profileData.firstName || '',
     last_name: profileData.lastName || '',
     father_name: profileData.fatherName || '',
@@ -81,7 +81,6 @@ export const prepareProfileForBackend = (profileData) => {
     religion: profileData.religion || '',
     nationality: profileData.nationality || 'Pakistani',
     marital_status: profileData.maritalStatus || '',
-    profile_image: profileData.profileImage || null,
     perm_country: residence.perm_country || '',
     perm_state: residence.perm_state || '',
     perm_city: residence.perm_city || '',
@@ -93,6 +92,10 @@ export const prepareProfileForBackend = (profileData) => {
     guardian_cnic: guardian.cnic || '',
     guardian_relation: guardian.relation || '',
   };
+  if (profileData.profileImage && String(profileData.profileImage).startsWith('data:image')) {
+    payload.profile_image = profileData.profileImage;
+  }
+  return payload;
 };
 
 export const saveApplicantProfile = async (profileData, token) => {
@@ -191,15 +194,6 @@ export const adminMakeDecision = async (applicationId, decisionData, token) => {
   return response.data;
 };
 
-export const adminConfirmRegistration = async (applicationId, token) => {
-  const response = await axios.post(
-    `${ADMISSIONS_URL}/admin/applications/${applicationId}/confirm-registration/`,
-    {},
-    getAuthHeader(token),
-  );
-  return response.data;
-};
-
 export const adminDownloadDocument = async (applicationId, docId, token) => {
   const response = await axios.get(
     `${ADMISSIONS_URL}/admin/applications/${applicationId}/documents/${docId}/download/`,
@@ -257,4 +251,19 @@ export const downloadAdmissionChallan = async (token, format = 'pdf') => {
 export const hasRejectedApplication = (applications) => {
   const apps = Array.isArray(applications) ? applications : [];
   return apps.some(app => app.status === 'rejected');
+};
+
+export const getPublicAdmissionSettings = async () => {
+  const response = await axios.get(`${ADMISSIONS_URL}/settings/`);
+  return response.data;
+};
+
+export const adminGetAdmissionSettings = async (token) => {
+  const response = await axios.get(`${ADMISSIONS_URL}/admin/settings/`, getAuthHeader(token));
+  return response.data;
+};
+
+export const adminUpdateAdmissionSettings = async (payload, token) => {
+  const response = await axios.patch(`${ADMISSIONS_URL}/admin/settings/`, payload, getAuthHeader(token));
+  return response.data;
 };

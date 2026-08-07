@@ -85,6 +85,7 @@ const StudentDashboard = () => {
     const [submittingProfile, setSubmittingProfile] = useState(false);
     const [profileLocked, setProfileLocked] = useState(false);
     const [registrationNumber, setRegistrationNumber] = useState('');
+    const [isGraduated, setIsGraduated] = useState(false);
 
     const [profileForm, setProfileForm] = useState({
         blood_group: 'A+',
@@ -101,6 +102,7 @@ const StudentDashboard = () => {
             const stData = await getMyStudentProfile(token);
             const prof = stData.profile || {};
             if (stData.registration_number) setRegistrationNumber(stData.registration_number);
+            setIsGraduated(stData.status === 'graduated');
             setProfileLocked(!!prof.profile_locked);
             if (!prof.blood_group || !prof.guardian_phone || !prof.guardian_occupation || !prof.residential_address) {
                 setProfileIncomplete(true);
@@ -145,20 +147,23 @@ const StudentDashboard = () => {
         }
     };
 
-    const navItems = useMemo(() => [
-        { id: 'home', label: 'Dashboard', icon: <LayoutDashboardIcon />, always: true },
-        { id: 'profile', label: 'My Profile', icon: <UserIcon />, always: true },
-        { id: 'enrollments', label: 'My Enrollments', icon: <BookIcon size={20} />, permission: 'enrollments.view_own_enrollment' },
-        { id: 'grades', label: 'My Grades', icon: <FileTextIcon />, permission: 'examinations.view_own_grades' },
-        { id: 'transcript', label: 'My Transcript', icon: <FileTextIcon />, permission: 'examinations.view_own_grades' },
-        { id: 'attendance', label: 'My Attendance', icon: <ClipboardIcon size={20} />, permission: 'attendance.view_own_attendance' },
-        { id: 'fees', label: 'My Fees', icon: <FileTextIcon />, permission: 'fees.view_own_fees' },
-        { id: 'complaints', label: 'My Complaints', icon: <BellIcon size={20} />, permissions: ['complaints.view_own_complaint', 'complaints.create_complaint'] },
-        { id: 'announcements', label: 'Announcements', icon: <BellIcon size={20} />, permission: 'announcements.view_announcement' },
-        { id: 'leaves', label: 'Leave Applications', icon: <ClipboardIcon size={20} />, always: true },
-        { id: 'notifications', label: 'Notifications', icon: <BellIcon size={20} />, permission: 'announcements.view_announcement' },
-        { id: 'change-password', label: 'Change Password', icon: <ShieldIcon />, always: true },
-    ], []);
+    const navItems = useMemo(() => {
+        const items = [
+            { id: 'home', label: 'Dashboard', icon: <LayoutDashboardIcon />, always: true },
+            { id: 'profile', label: 'My Profile', icon: <UserIcon />, always: true },
+            { id: 'enrollments', label: 'My Enrollments', icon: <BookIcon size={20} />, permission: 'enrollments.view_own_enrollment', alumniHidden: true },
+            { id: 'grades', label: 'My Grades', icon: <FileTextIcon />, permission: 'examinations.view_own_grades' },
+            { id: 'transcript', label: 'My Transcript', icon: <FileTextIcon />, permission: 'examinations.view_own_grades' },
+            { id: 'attendance', label: 'My Attendance', icon: <ClipboardIcon size={20} />, permission: 'attendance.view_own_attendance' },
+            { id: 'fees', label: 'My Fees', icon: <FileTextIcon />, permission: 'fees.view_own_fees', alumniHidden: true },
+            { id: 'complaints', label: 'My Complaints', icon: <BellIcon size={20} />, permissions: ['complaints.view_own_complaint', 'complaints.create_complaint'] },
+            { id: 'announcements', label: 'Announcements', icon: <BellIcon size={20} />, permission: 'announcements.view_announcement' },
+            { id: 'leaves', label: 'Leave Applications', icon: <ClipboardIcon size={20} />, always: true, alumniHidden: true },
+            { id: 'notifications', label: 'Notifications', icon: <BellIcon size={20} />, permission: 'announcements.view_announcement' },
+            { id: 'change-password', label: 'Change Password', icon: <ShieldIcon />, always: true },
+        ];
+        return isGraduated ? items.filter(item => !item.alumniHidden) : items;
+    }, [isGraduated]);
 
     const filteredNavItems = useFilteredNavItems(navItems);
 
@@ -182,7 +187,7 @@ const StudentDashboard = () => {
 
     return (
         <DashboardLayout
-            roleLabel="Student"
+            roleLabel={isGraduated ? 'Alumni' : 'Student'}
             navItems={profileIncomplete ? [{ id: 'home', label: 'Complete Profile', icon: <UserIcon /> }] : filteredNavItems}
             currentPage={profileIncomplete ? 'home' : currentPage}
             onNavigate={profileIncomplete ? () => navigate(STUDENT_BASE) : onNavigate}
@@ -196,13 +201,15 @@ const StudentDashboard = () => {
                 </>
             ) : (
                 <Routes>
-                    <Route index element={<StudentDashboardHomePage onNavigate={onNavigate} />} />
+                    <Route index element={<StudentDashboardHomePage onNavigate={onNavigate} isGraduated={isGraduated} />} />
                     <Route path="profile" element={<MyProfilePage />} />
-                    <Route path="enrollments" element={
-                        <RequirePermission permission="enrollments.view_own_enrollment">
-                            <MyEnrollmentsPage />
-                        </RequirePermission>
-                    } />
+                    {!isGraduated && (
+                        <Route path="enrollments" element={
+                            <RequirePermission permission="enrollments.view_own_enrollment">
+                                <MyEnrollmentsPage />
+                            </RequirePermission>
+                        } />
+                    )}
                     <Route path="grades" element={
                         <RequirePermission permission="examinations.view_own_grades">
                             <MyGradesPage />
@@ -218,11 +225,13 @@ const StudentDashboard = () => {
                             <MyAttendancePage />
                         </RequirePermission>
                     } />
-                    <Route path="fees" element={
-                        <RequirePermission permission="fees.view_own_fees">
-                            <MyFeesPage />
-                        </RequirePermission>
-                    } />
+                    {!isGraduated && (
+                        <Route path="fees" element={
+                            <RequirePermission permission="fees.view_own_fees">
+                                <MyFeesPage />
+                            </RequirePermission>
+                        } />
+                    )}
                     <Route path="complaints" element={
                         <RequirePermission permissions={['complaints.view_own_complaint', 'complaints.create_complaint']}>
                             <MyComplaintsPage />
@@ -233,7 +242,7 @@ const StudentDashboard = () => {
                             <MyAnnouncementsPage />
                         </RequirePermission>
                     } />
-                    <Route path="leaves" element={<MyLeavesPage />} />
+                    {!isGraduated && <Route path="leaves" element={<MyLeavesPage />} />}
                     <Route path="notifications" element={
                         <RequirePermission permission="announcements.view_announcement">
                             <MyNotificationsPage />
