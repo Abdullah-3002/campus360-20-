@@ -52,7 +52,6 @@ class StudentAttendanceSummary(models.Model):
     semester            = models.ForeignKey('academics.Semester', on_delete=models.RESTRICT, related_name='attendance_summaries')
     total_lectures      = models.IntegerField(default=0)
     attended_lectures   = models.IntegerField(default=0)
-    late_count          = models.IntegerField(default=0)
     leave_count         = models.IntegerField(default=0)
     attendance_percentage = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     is_below_threshold  = models.BooleanField(default=False)

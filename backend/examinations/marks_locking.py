@@ -17,13 +17,15 @@ from datetime import date, timedelta
 
 from django.utils import timezone
 
+from accounts.rbac import user_has_permission
+
 PERIOD_PRE_MID = 'pre_mid'
 PERIOD_MID_TERM = 'mid_term'
 PERIOD_POST_MID = 'post_mid'
 PERIOD_FINAL = 'final'
 
 FIRST_HALF_PERIODS = {PERIOD_PRE_MID, PERIOD_MID_TERM}
-SECOND_HALF_PERIODS = {PERIOD_FINAL}
+SECOND_HALF_PERIODS = {PERIOD_POST_MID, PERIOD_FINAL}
 
 PHASE_FIRST_HALF = 'first_half'
 PHASE_SECOND_HALF = 'second_half'
@@ -111,9 +113,16 @@ def offering_bulk_unlock_active(offering) -> bool:
 
 def offering_submission_locked(offering) -> bool:
     """True when teacher submitted final marks and bulk unlock is not active."""
-    if not offering or not offering.marks_locked:
+    if not offering:
         return False
-    return not offering_bulk_unlock_active(offering)
+    if offering_bulk_unlock_active(offering):
+        return False
+    if offering.marks_locked:
+        return True
+    # Expired temporary unlock window (legacy rows may have marks_locked=False)
+    if offering.marks_unlock_until is not None:
+        return offering.marks_unlock_until <= timezone.now()
+    return False
 
 
 def has_active_edit_permission(offering, user, student_id, exam) -> bool:
@@ -189,6 +198,8 @@ def can_edit_exam_marks(exam, user, student_id) -> tuple[bool, str]:
         return True, ''
 
     if user.user_type == 'teacher':
+        if not user_has_permission(user, 'examinations.enter_marks'):
+            return False, 'You do not have permission to enter or edit marks.'
         faculty = getattr(user, 'faculty_profile', None)
         if not faculty or exam.offering.faculty_id != faculty.faculty_id:
             return False, 'You can only edit marks for your own courses.'

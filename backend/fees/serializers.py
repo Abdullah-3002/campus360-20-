@@ -1,11 +1,10 @@
 from rest_framework import serializers
-from .models import FeeStructure, Challan, Payment
+from .models import FeeStructure, Challan
 
 
 class FeeStructureSerializer(serializers.ModelSerializer):
     program_name = serializers.CharField(source='program.program_name', read_only=True)
-    department_name = serializers.CharField(source='program.department.department_name', read_only=True)
-    fee_type_display = serializers.CharField(source='get_fee_type_display', read_only=True)
+    program_code = serializers.CharField(source='program.program_code', read_only=True)
 
     class Meta:
         model = FeeStructure
@@ -14,24 +13,17 @@ class FeeStructureSerializer(serializers.ModelSerializer):
 
 
 class ChallanSerializer(serializers.ModelSerializer):
-    student_reg  = serializers.CharField(source='student.registration_number', read_only=True)
     semester_name = serializers.CharField(source='semester.semester_name', read_only=True)
+    student_reg = serializers.CharField(source='student.registration_number', read_only=True)
+    student_name = serializers.SerializerMethodField()
 
     class Meta:
         model = Challan
         fields = '__all__'
-        read_only_fields = ['challan_id', 'challan_number', 'issue_date', 'created_at', 'updated_at']
+        read_only_fields = ['challan_id', 'challan_number', 'generated_by', 'created_at', 'updated_at']
 
-
-class PaymentSerializer(serializers.ModelSerializer):
-    student_reg = serializers.CharField(source='student.registration_number', read_only=True)
-    challan_number = serializers.CharField(source='challan.challan_number', read_only=True)
-    is_verified = serializers.SerializerMethodField()
-
-    class Meta:
-        model = Payment
-        fields = '__all__'
-        read_only_fields = ['payment_id', 'payment_date', 'created_at']
-
-    def get_is_verified(self, obj):
-        return obj.verified_by_id is not None
+    def get_student_name(self, obj):
+        user = getattr(obj.student, 'user', None)
+        if user:
+            return user.get_full_name() or user.username
+        return ''

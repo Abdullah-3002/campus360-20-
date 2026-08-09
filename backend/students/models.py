@@ -47,7 +47,6 @@ class StudentProfile(models.Model):
     blood_group                           = models.CharField(max_length=5, blank=True)
     medical_conditions                    = models.TextField(blank=True)
     disabilities                          = models.TextField(blank=True)
-    previous_university                   = models.CharField(max_length=200, blank=True)
     previous_cgpa                         = models.DecimalField(max_digits=3, decimal_places=2, null=True, blank=True)
     guardian_name                         = models.CharField(max_length=100, blank=True)
     guardian_cnic                         = models.CharField(max_length=15, blank=True)

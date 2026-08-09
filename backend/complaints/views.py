@@ -3,15 +3,17 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.utils import timezone
-from accounts.permissions import IsAdmin
+from accounts.permissions import require_permission, require_any_permission
 from accounts.access_helpers import can_view_complaint, can_use_complaint_thread
 from accounts.rbac import user_has_permission
-from .models import ComplaintCategory, Complaint, ComplaintAssignment, ComplaintLog, CommunicationThread, Message, Feedback
+from notifications.system_notify import notify_user
+from .models import ComplaintCategory, Complaint, ComplaintLog, CommunicationThread, Message, Feedback
 from .serializers import (
-    ComplaintCategorySerializer, ComplaintSerializer, ComplaintAssignmentSerializer,
-    ComplaintLogSerializer, CommunicationThreadSerializer, MessageSerializer,
-    FeedbackSerializer
+    ComplaintCategorySerializer, ComplaintSerializer, ComplaintLogSerializer,
+    CommunicationThreadSerializer, MessageSerializer, FeedbackSerializer,
 )
+
+CLOSED_STATUSES = ('resolved', 'rejected', 'closed')
 
 
 @api_view(['GET'])
@@ -21,7 +23,7 @@ def list_categories(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAdmin])
+@permission_classes([IsAuthenticated, require_permission('complaints.manage_complaint')])
 def create_category(request):
     serializer = ComplaintCategorySerializer(data=request.data)
     if serializer.is_valid():
@@ -42,7 +44,7 @@ def submit_complaint(request):
             complaint=complaint,
             action_type='submitted',
             performed_by=request.user,
-            new_status='pending'
+            new_status='pending',
         )
         thread, _ = CommunicationThread.objects.get_or_create(
             complaint=complaint,
@@ -52,6 +54,12 @@ def submit_complaint(request):
             thread=thread,
             sender=request.user,
             message_text=complaint.description,
+        )
+        notify_user(
+            request.user,
+            'Complaints',
+            'Complaint submitted',
+            f'Your complaint "{complaint.subject}" was received and is pending review.',
         )
         return Response(serializer.data, status=status.HTTP_201_CREATED)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -67,20 +75,20 @@ def my_complaints(request):
 
 
 @api_view(['GET'])
-@permission_classes([IsAdmin])
+@permission_classes([IsAuthenticated, require_any_permission('complaints.view_complaint', 'complaints.manage_complaint')])
 def list_all_complaints(request):
     qs = Complaint.objects.select_related('category', 'submitted_by').all()
     status_filter = request.query_params.get('status')
     active_only = request.query_params.get('active') == 'true'
     if active_only:
-        qs = qs.exclude(status__in=['resolved', 'rejected', 'closed'])
+        qs = qs.exclude(status__in=CLOSED_STATUSES)
     if status_filter:
         qs = qs.filter(status=status_filter)
     return Response(ComplaintSerializer(qs, many=True).data)
 
 
 @api_view(['POST'])
-@permission_classes([IsAdmin])
+@permission_classes([IsAuthenticated, require_permission('complaints.manage_complaint')])
 def admin_update_complaint_status(request, complaint_id):
     try:
         complaint = Complaint.objects.select_related('submitted_by').get(complaint_id=complaint_id)
@@ -90,7 +98,7 @@ def admin_update_complaint_status(request, complaint_id):
     new_status = request.data.get('status')
     admin_response = request.data.get('admin_response', '').strip()
 
-    if complaint.status in ('resolved', 'rejected', 'closed'):
+    if complaint.status in CLOSED_STATUSES:
         return Response({'error': 'This complaint is closed and cannot be modified.'}, status=status.HTTP_400_BAD_REQUEST)
 
     if new_status not in ('in_progress', 'resolved', 'rejected'):
@@ -125,6 +133,12 @@ def admin_update_complaint_status(request, complaint_id):
         new_status=new_status,
         remarks=admin_response or 'Status updated to under review.',
     )
+    notify_user(
+        complaint.submitted_by,
+        'Complaints',
+        f'Complaint {new_status.replace("_", " ")}',
+        f'Your complaint "{complaint.subject}" is now {new_status.replace("_", " ")}.',
+    )
     return Response(ComplaintSerializer(complaint).data)
 
 
@@ -144,10 +158,13 @@ def complaint_detail(request, complaint_id):
     if request.method == 'DELETE':
         if complaint.submitted_by != request.user:
             return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
-        if complaint.status == 'resolved':
-            return Response({'error': 'Resolved complaints cannot be deleted.'}, status=status.HTTP_400_BAD_REQUEST)
+        if complaint.status in CLOSED_STATUSES:
+            return Response({'error': 'Closed complaints cannot be deleted.'}, status=status.HTTP_400_BAD_REQUEST)
         complaint.delete()
         return Response({'message': 'Complaint deleted successfully.'})
+
+    if complaint.status in CLOSED_STATUSES:
+        return Response({'error': 'Closed complaints cannot be edited.'}, status=status.HTTP_400_BAD_REQUEST)
 
     if complaint.submitted_by != request.user and not user_has_permission(
         request.user, 'complaints.manage_complaint'
@@ -169,34 +186,9 @@ def complaint_detail(request, complaint_id):
                 action_type='updated',
                 performed_by=request.user,
                 previous_status=old_status,
-                new_status=updated.status
+                new_status=updated.status,
             )
         return Response(serializer.data)
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-
-@api_view(['POST'])
-@permission_classes([IsAdmin])
-def assign_complaint(request, complaint_id):
-    try:
-        complaint = Complaint.objects.get(complaint_id=complaint_id)
-    except Complaint.DoesNotExist:
-        return Response({'error': 'Complaint not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-    data = {**request.data, 'complaint': complaint_id, 'assigned_by': request.user.pk}
-    serializer = ComplaintAssignmentSerializer(data=data)
-    if serializer.is_valid():
-        serializer.save()
-        complaint.status = 'assigned'
-        complaint.save(update_fields=['status'])
-        ComplaintLog.objects.create(
-            complaint=complaint,
-            action_type='assigned',
-            performed_by=request.user,
-            previous_status='pending',
-            new_status='assigned'
-        )
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
@@ -219,69 +211,62 @@ def complaint_thread(request, complaint_id):
             )
         return Response(CommunicationThreadSerializer(thread).data)
 
+    if complaint.status in CLOSED_STATUSES:
+        return Response({'error': 'Cannot post messages on a closed complaint.'}, status=status.HTTP_400_BAD_REQUEST)
+
     if not can_use_complaint_thread(request.user, complaint):
         return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
     message_text = (request.data.get('message_text') or '').strip()
-    if not message_text:
-        return Response({'error': 'Message text is required.'}, status=status.HTTP_400_BAD_REQUEST)
+    if len(message_text) < 2:
+        return Response({'error': 'Message text is required (min 2 characters).'}, status=status.HTTP_400_BAD_REQUEST)
 
     thread, _ = CommunicationThread.objects.get_or_create(
         complaint=complaint,
-        defaults={'subject': complaint.subject, 'created_by': request.user}
+        defaults={'subject': complaint.subject, 'created_by': request.user},
     )
     message = Message.objects.create(
         thread=thread,
         sender=request.user,
         message_text=message_text,
     )
+    other = complaint.submitted_by
+    if request.user == complaint.submitted_by:
+        from accounts.models import User
+        for admin in User.objects.filter(user_type='admin', is_active=True):
+            notify_user(admin, 'Complaints', 'New complaint message', message_text[:200])
+    else:
+        notify_user(other, 'Complaints', 'Reply on your complaint', message_text[:200])
     return Response(MessageSerializer(message).data, status=status.HTTP_201_CREATED)
+
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def submit_feedback(request, complaint_id):
-    """
-    Submit feedback for a resolved complaint.
-    Only the complaint submitter can give feedback.
-    """
     try:
         complaint = Complaint.objects.get(complaint_id=complaint_id)
     except Complaint.DoesNotExist:
         return Response({'error': 'Complaint not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    # Only the person who submitted the complaint can give feedback
     if complaint.submitted_by != request.user:
-        return Response(
-            {'error': 'You can only give feedback on your own complaints.'},
-            status=status.HTTP_403_FORBIDDEN
-        )
+        return Response({'error': 'You can only give feedback on your own complaints.'}, status=status.HTTP_403_FORBIDDEN)
 
-    # Optional: Only allow feedback on resolved/closed complaints
-    if complaint.status not in ['resolved', 'closed', 'rejected']:
-        return Response(
-            {'error': 'Feedback can only be submitted for resolved or rejected complaints.'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
+    if complaint.status not in CLOSED_STATUSES:
+        return Response({'error': 'Feedback can only be submitted for resolved or rejected complaints.'}, status=status.HTTP_400_BAD_REQUEST)
 
     if Feedback.objects.filter(complaint=complaint, user=request.user).exists():
         return Response({'error': 'You have already submitted feedback for this complaint.'}, status=status.HTTP_400_BAD_REQUEST)
 
     serializer = FeedbackSerializer(data=request.data)
     if serializer.is_valid():
-        serializer.save(
-            complaint=complaint,
-            user=request.user
-        )
+        serializer.save(complaint=complaint, user=request.user)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
 @api_view(['GET'])
-@permission_classes([IsAdmin])
+@permission_classes([IsAuthenticated, require_any_permission('complaints.view_complaint', 'complaints.manage_complaint')])
 def list_feedback(request, complaint_id):
-    """
-    Admin view to see all feedback for a complaint.
-    """
     try:
         complaint = Complaint.objects.get(complaint_id=complaint_id)
     except Complaint.DoesNotExist:

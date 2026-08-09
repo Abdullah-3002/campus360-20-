@@ -1,2 +1,2 @@
-# Legacy app — models removed after migration to academics.CourseOffering.
-# Kept in INSTALLED_APPS until all migrations are applied.
+# Migration-history stub only — Section models were removed; see academics.CourseOffering.
+# This app label must remain in INSTALLED_APPS so Django can apply historical migrations.

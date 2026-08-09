@@ -35,13 +35,13 @@ class Command(BaseCommand):
         from students.models import Student, StudentProfile
         from enrollments.models import Enrollment, CourseRegistration, RepeatCourseRequest
         from examinations.models import (
-            Examination, ExamSchedule, Marks, FinalGrade, Result, ResultApproval,
+            Examination, Marks, FinalGrade, Result, ResultApproval,
             MarksEditPermission, OfferingMarksEditRequest,
         )
-        from fees.models import Challan, Payment
+        from fees.models import Challan
         from attendance.models import Attendance, AttendanceRecord, StudentAttendanceSummary, LeaveApplication
         from faculty.models import Faculty, FacultyCourseAssignment, EmployeeProfile
-        from academics.models import CourseOffering, CourseOfferingSchedule, Department
+        from academics.models import CourseOffering, Department
         from notifications.models import Notification
         from complaints.models import Complaint
 
@@ -64,11 +64,8 @@ class Command(BaseCommand):
         bump('attendance_sessions', Attendance.objects.all().delete()[0])
         bump('course_registrations', CourseRegistration.objects.all().delete()[0])
         bump('enrollments', Enrollment.objects.all().delete()[0])
-        bump('payments', Payment.objects.all().delete()[0])
         bump('challans', Challan.objects.all().delete()[0])
-        bump('exam_schedules', ExamSchedule.objects.all().delete()[0])
         bump('examinations', Examination.objects.all().delete()[0])
-        bump('offering_schedules', CourseOfferingSchedule.objects.all().delete()[0])
         bump('course_offerings', CourseOffering.objects.all().delete()[0])
         bump('faculty_course_assignments', FacultyCourseAssignment.objects.all().delete()[0])
 

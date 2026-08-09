@@ -44,7 +44,7 @@ INSTALLED_APPS = [
     'academics',
     'students',
     'faculty',
-    'sections',  # legacy — keep until migrations fully applied
+    'sections',  # migration-history stub only (models removed → academics.CourseOffering)
     'enrollments',
     'examinations',
     'attendance',
@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     'complaints',
     'notifications',
     'dashboard',
+    'recommendation',
 ]
 
 MIDDLEWARE = [
@@ -168,4 +169,4 @@ import os
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 
-DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+FRONTEND_URL = config('FRONTEND_URL', default='http://localhost:5173')

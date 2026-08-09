@@ -36,7 +36,6 @@ urlpatterns = [
     path('offerings/create/', offering_views.create_offering, name='create-offering'),
     path('offerings/me/', offering_views.get_my_offerings, name='my-offers'),
     path('offerings/<int:offering_id>/', offering_views.offering_detail, name='offering-detail'),
-    path('offerings/<int:offering_id>/schedules/', offering_views.add_offering_schedule, name='add-offering-schedule'),
     path('offerings/<int:offering_id>/students/', offering_views.get_offering_students, name='offering-students'),
     path('offerings/<int:offering_id>/submit-marks/', offering_views.submit_final_marks, name='submit-final-marks'),
 ]

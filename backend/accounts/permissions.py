@@ -25,7 +25,8 @@ class HasAnyAppPermission(BasePermission):
     permission_names = ()
 
     def __init__(self, *permission_names):
-        self.permission_names = permission_names
+        if permission_names:
+            self.permission_names = permission_names
 
     def has_permission(self, request, view):
         user = request.user
@@ -122,11 +123,17 @@ class IsSuperuser(BasePermission):
 
 
 class IsFinanceOfficer(BasePermission):
-    """Finance officer operations (fee challans, structures). Superuser bypass."""
+    """Finance officer: user_type finance_officer plus fees RBAC permissions (dual layer)."""
 
     def has_permission(self, request, view):
         user = request.user
-        return bool(
-            user and user.is_authenticated
-            and (user.is_superuser or user.user_type == 'finance_officer')
+        if not user or not user.is_authenticated:
+            return False
+        if user.is_superuser or user_has_permission(user, 'system.admin_access'):
+            return True
+        if user.user_type != 'finance_officer':
+            return False
+        return (
+            user_has_permission(user, 'fees.view_fees')
+            or user_has_permission(user, 'fees.manage_fees')
         )

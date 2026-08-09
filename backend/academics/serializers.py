@@ -85,6 +85,10 @@ class AcademicPolicySerializer(serializers.ModelSerializer):
         fields = [
             'policy_id', 'min_sgpa_pass', 'min_sgpa_probation',
             'min_cgpa_graduation', 'max_consecutive_probation',
-            'max_course_attempts', 'updated_at',
+            'max_course_attempts', 'min_attendance_percentage',
+            'max_semester_credit_hours', 'max_repeat_credit_hours',
+            'auto_enroll_failed_prerequisites', 'allow_concurrent_prerequisite_enrollment',
+            'soft_prerequisite_enrollment',
+            'updated_at',
         ]
         read_only_fields = ['policy_id', 'updated_at']

@@ -71,8 +71,6 @@ class Semester(models.Model):
     semester_type           = models.CharField(max_length=20, choices=SEMESTER_TYPE_CHOICES)
     start_date              = models.DateField()
     end_date                = models.DateField()
-    registration_start_date = models.DateField()
-    registration_end_date   = models.DateField()
     mid_term_cutoff_date    = models.DateField(null=True, blank=True, help_text='After this, pre-mid + mid-term marks lock')
     marks_grace_end_date    = models.DateField(null=True, blank=True, help_text='Default: end_date + 7 days')
     is_current              = models.BooleanField(default=False)
@@ -203,7 +201,6 @@ class CourseOffering(models.Model):
     semester           = models.ForeignKey(Semester, on_delete=models.CASCADE, related_name='offerings')
     faculty            = models.ForeignKey('faculty.Faculty', on_delete=models.RESTRICT, related_name='course_offerings')
     offering_type      = models.CharField(max_length=30, choices=OFFERING_TYPE_CHOICES, default='theory')
-    max_capacity       = models.IntegerField(default=40)
     enrolled_count     = models.IntegerField(default=0)
     is_active          = models.BooleanField(default=True)
     marks_locked       = models.BooleanField(default=False)
@@ -216,32 +213,6 @@ class CourseOffering(models.Model):
 
     def __str__(self):
         return f"{self.course.course_code} — {self.semester.semester_name} ({self.faculty})"
-
-
-class CourseOfferingSchedule(models.Model):
-    DAY_CHOICES = [
-        ('Monday', 'Monday'), ('Tuesday', 'Tuesday'), ('Wednesday', 'Wednesday'),
-        ('Thursday', 'Thursday'), ('Friday', 'Friday'), ('Saturday', 'Saturday'),
-    ]
-    SCHEDULE_TYPE_CHOICES = [
-        ('lecture', 'Lecture'), ('lab', 'Lab'), ('tutorial', 'Tutorial'),
-    ]
-
-    schedule_id   = models.AutoField(primary_key=True)
-    offering      = models.ForeignKey(CourseOffering, on_delete=models.CASCADE, related_name='schedules')
-    day_of_week   = models.CharField(max_length=10, choices=DAY_CHOICES)
-    start_time    = models.TimeField()
-    end_time      = models.TimeField()
-    room_number   = models.CharField(max_length=20)
-    building_name = models.CharField(max_length=100, blank=True)
-    schedule_type = models.CharField(max_length=20, choices=SCHEDULE_TYPE_CHOICES, default='lecture')
-    created_at    = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        db_table = 'course_offering_schedule'
-
-    def __str__(self):
-        return f"{self.offering} — {self.day_of_week} {self.start_time}"
 
 
 class AcademicPolicy(models.Model):
@@ -266,6 +237,30 @@ class AcademicPolicy(models.Model):
     max_course_attempts = models.IntegerField(
         default=3,
         help_text='Maximum attempts allowed per course (future enforcement).',
+    )
+    min_attendance_percentage = models.DecimalField(
+        max_digits=5, decimal_places=2, default=75.0,
+        help_text='Minimum attendance % before shortage warnings are sent.',
+    )
+    max_semester_credit_hours = models.IntegerField(
+        default=21,
+        help_text='Maximum credit hours a student may register in one semester.',
+    )
+    max_repeat_credit_hours = models.IntegerField(
+        default=21,
+        help_text='Maximum credit hours for admin-approved repeat requests.',
+    )
+    auto_enroll_failed_prerequisites = models.BooleanField(
+        default=True,
+        help_text='When a course is blocked, auto-enroll failed prerequisite courses as repeats.',
+    )
+    allow_concurrent_prerequisite_enrollment = models.BooleanField(
+        default=True,
+        help_text='If credit cap allows, enroll blocked course alongside its in-progress prerequisite repeat.',
+    )
+    soft_prerequisite_enrollment = models.BooleanField(
+        default=True,
+        help_text='Enroll curriculum courses with prerequisite warnings instead of deferring (keeps batch together).',
     )
     updated_at = models.DateTimeField(auto_now=True)
 

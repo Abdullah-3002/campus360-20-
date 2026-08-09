@@ -1,20 +1,12 @@
 from rest_framework import serializers
-from .models import CourseOffering, CourseOfferingSchedule
-
-
-class CourseOfferingScheduleSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = CourseOfferingSchedule
-        fields = '__all__'
-        read_only_fields = ['schedule_id', 'created_at']
+from .models import CourseOffering
 
 
 class CourseOfferingSerializer(serializers.ModelSerializer):
-    schedules       = CourseOfferingScheduleSerializer(many=True, read_only=True)
     course_code     = serializers.CharField(source='course.course_code', read_only=True)
     course_name     = serializers.CharField(source='course.course_name', read_only=True)
     semester_name   = serializers.CharField(source='semester.semester_name', read_only=True)
-    faculty_name    = serializers.CharField(source='faculty.user.username', read_only=True)
+    faculty_name    = serializers.SerializerMethodField()
     department_name = serializers.CharField(source='course.department.department_name', read_only=True)
     department_id = serializers.IntegerField(source='course.department_id', read_only=True)
     program_name    = serializers.SerializerMethodField()
@@ -35,6 +27,10 @@ class CourseOfferingSerializer(serializers.ModelSerializer):
         pc = obj.course.program_courses.select_related('program').first()
         return pc.program.program_code if pc else ''
 
+    def get_faculty_name(self, obj):
+        from academics.display_utils import offering_teacher_name
+        return offering_teacher_name(obj, default='Unassigned')
+
     def get_curriculum_semester(self, obj):
         pc = obj.course.program_courses.order_by('semester_number').first()
         return pc.semester_number if pc else None
@@ -50,7 +46,4 @@ class CourseOfferingSerializer(serializers.ModelSerializer):
 class CourseOfferingCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = CourseOffering
-        fields = [
-            'course', 'semester', 'faculty', 'offering_type',
-            'max_capacity', 'is_active',
-        ]
+        fields = ['course', 'semester', 'faculty', 'offering_type', 'is_active']

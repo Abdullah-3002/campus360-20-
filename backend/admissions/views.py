@@ -1,5 +1,4 @@
 # admissions/views.py
-from django.shortcuts import render
 import uuid
 from datetime import timedelta
 from django.db import transaction
@@ -45,8 +44,22 @@ def _get_ip(request):
 
 LOCKED_APPLICATION_STATUSES = {
     'pending', 'challan_pending', 'under_review', 'documents_pending',
-    'approved', 'rejected', 'waitlist', 'registered',
+    'approved', 'rejected', 'registered',
 }
+
+
+def _required_personal_docs_verified(applicant):
+    """All required personal documents must exist and pass OCR verification."""
+    missing = []
+    for doc_type in REQUIRED_PERSONAL_DOCS:
+        doc = ApplicantDocument.objects.filter(
+            applicant=applicant, document_type=doc_type, is_verified=True,
+        ).first()
+        if not doc:
+            missing.append(doc_type.replace('_', ' '))
+    if missing:
+        return False, f'Missing or OCR-unverified documents: {", ".join(missing)}.'
+    return True, ''
 
 REQUIRED_PERSONAL_DOCS = {'cnic_front', 'cnic_back', 'domicile', 'photograph'}
 MIN_DOCUMENT_SIZE = 1024  # 1 KB minimum to reject blank files
@@ -259,84 +272,46 @@ def _get_or_create_offering_for_enrollment(course, program, semester, warnings):
 
 
 def _auto_enroll_student(student, program, performed_by):
-    """Enroll a new student in semester-1 program courses and create fee challan."""
+    """Create semester challan; course registration only after finance marks fee paid."""
+    from enrollments.promotion import enroll_student_for_semester
+    from notifications.system_notify import notify_user
+
     try:
         current_semester = Semester.objects.get(is_current=True)
     except Semester.DoesNotExist:
-        return {'enrolled_courses': [], 'warnings': ['No active semester found. Run seed_erp_data.']}
+        return {
+            'enrolled_courses': [],
+            'warnings': ['No active semester found. Run seed_erp_data.'],
+            'registration_blocked': True,
+        }
 
-    enrollment, _ = Enrollment.objects.get_or_create(student=student, semester=current_semester)
-    program_courses = ProgramCourse.objects.filter(
-        program=program, semester_number=1,
-    ).select_related('course', 'course__department')
+    enroll_result = enroll_student_for_semester(student, current_semester, performed_by=performed_by)
 
-    enrolled = []
-    warnings = []
-
-    if not program_courses.exists():
-        warnings.append(f'No semester-1 courses defined for {program.program_name}.')
-
-    for pc in program_courses:
-        offering = _get_or_create_offering_for_enrollment(pc.course, program, current_semester, warnings)
-        if not offering:
-            continue
-        if CourseRegistration.objects.filter(enrollment=enrollment, course=pc.course).exists():
-            continue
-
-        CourseRegistration.objects.create(
-            enrollment=enrollment,
-            course=pc.course,
-            offering=offering,
-            student=student,
+    if enroll_result.get('registration_blocked'):
+        notify_user(
+            student.user,
+            'Finance',
+            'Semester fee payment required',
+            (
+                f'Welcome! Your registration number is {student.registration_number}. '
+                f'Pay Semester {student.current_semester} fee to register your courses.'
+            ),
+            priority='high',
         )
-        offering.enrolled_count += 1
-        offering.save(update_fields=['enrolled_count'])
-        enrolled.append(pc.course.course_code)
-
-    enrollment.total_credit_hours_registered = sum(
-        r.course.credit_hours for r in CourseRegistration.objects.filter(
-            enrollment=enrollment, status='registered'
-        )
-    )
-    enrollment.save(update_fields=['total_credit_hours_registered'])
-
-    fee_structure = FeeStructure.objects.filter(
-        program=program, semester_number=1, fee_type='semester_fee'
-    ).order_by('-effective_from').first()
-    if fee_structure:
-        amount = fee_structure.amount
-    elif program.fee_per_semester:
-        amount = program.fee_per_semester
     else:
-        amount = 50000
-
-    if not Challan.objects.filter(student=student, semester=current_semester).exists():
-        Challan.objects.create(
-            challan_number=f"CH-{timezone.now().year}-{str(uuid.uuid4().int)[:6]}",
-            student=student,
-            semester=current_semester,
-            due_date=timezone.now().date() + timedelta(days=30),
-            total_amount=amount,
-            generated_by=performed_by,
+        course_list = ', '.join(enroll_result.get('enrolled_courses') or []) or 'pending'
+        notify_user(
+            student.user,
+            'Registration',
+            'Welcome to Campus 360',
+            (
+                f'Registration confirmed. Program: {program.program_name}. '
+                f'Enrolled courses: {course_list}.'
+            ),
+            priority='high',
         )
 
-    notif_type, _ = NotificationType.objects.get_or_create(
-        type_name='Registration',
-        defaults={'description': 'Registration notifications'},
-    )
-    course_list = ', '.join(enrolled) if enrolled else 'pending course assignment'
-    Notification.objects.create(
-        notification_type=notif_type,
-        recipient=student.user,
-        title='Welcome to Campus 360',
-        message=(
-            f'Registration confirmed. Your registration number is {student.registration_number}. '
-            f'Program: {program.program_name}. Enrolled courses: {course_list}.'
-        ),
-        priority='high',
-    )
-
-    return {'enrolled_courses': enrolled, 'warnings': warnings}
+    return enroll_result
 
 
 STALE_PURGE_STATUSES = ('pending', 'challan_pending')
@@ -362,16 +337,10 @@ def _delete_applicant_account(user):
 
 
 def _purge_stale_applications():
-    """Delete applicants who never uploaded paid challan within 15 days of submission."""
+    """Delete applicants who never paid admission fee within 15 days of submission."""
     cutoff = timezone.now() - timedelta(days=15)
-    has_paid_challan = ApplicantDocument.objects.filter(
-        applicant_id=OuterRef('applicant_id'),
-        document_type='paid_challan',
-    )
-    stale_apps = AdmissionApplication.objects.annotate(
-        has_challan=Exists(has_paid_challan)
-    ).filter(
-        has_challan=False,
+    stale_apps = AdmissionApplication.objects.filter(
+        challan_paid=False,
         submitted_at__lt=cutoff,
         status__in=STALE_PURGE_STATUSES,
     ).select_related('applicant__user')
@@ -542,7 +511,9 @@ def list_admission_programs(request):
     programs = DegreeProgram.objects.select_related('department').filter(
         is_active=True,
         accepting_admissions=True,
-    ).order_by('department__department_name', 'program_name')
+    ).exclude(degree_level__in=['MS', 'PhD']).order_by(
+        'department__department_name', 'program_name',
+    )
     return Response(AdmissionProgramSerializer(programs, many=True).data)
 
 
@@ -713,16 +684,26 @@ def upload_document(request):
 
     if document_type == 'paid_challan':
         return Response(
-            {
-                'error': (
-                    'Paid challan upload is not required. Download your challan, pay at the '
-                    'university finance office, and wait for Finance to confirm payment.'
-                ),
-            },
+            {'error': 'Challan upload is not supported. Pay at the finance office; Finance will confirm payment.'},
             status=status.HTTP_400_BAD_REQUEST,
         )
-    elif _applicant_has_submitted_application(applicant):
+    if _applicant_has_submitted_application(applicant):
         return _locked_response()
+
+    missing_profile = []
+    if not (applicant.first_name or '').strip():
+        missing_profile.append('first name')
+    if not (applicant.last_name or '').strip():
+        missing_profile.append('last name')
+    if not (applicant.father_name or '').strip():
+        missing_profile.append('father name')
+    if not (applicant.cnic or '').strip():
+        missing_profile.append('CNIC')
+    if missing_profile:
+        return Response(
+            {'error': f'Complete your profile before uploading documents: {", ".join(missing_profile)}.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
     
     # Only apply limit for personal documents
     if document_type in personal_doc_types:
@@ -777,16 +758,6 @@ def upload_document(request):
         'father_name': applicant.father_name or '',
         'applicant_cnic': applicant.cnic or '',
     }
-    if document_type == 'paid_challan':
-        app = AdmissionApplication.objects.filter(
-            applicant=applicant, status='challan_pending'
-        ).select_related('program').first()
-        if app:
-            validation_context.update({
-                'challan_number': app.admission_challan_number,
-                'expected_amount': app.admission_challan_amount or _program_admission_fee(app.program),
-            })
-
     result = validate_document_upload(
         file_content,
         file_ext,
@@ -807,10 +778,9 @@ def upload_document(request):
     
     saved_path = default_storage.save(upload_path, ContentFile(file_content))
 
-    if document_type == 'paid_challan':
-        ApplicantDocument.objects.filter(applicant=applicant, document_type='paid_challan').delete()
+    ApplicantDocument.objects.filter(applicant=applicant, document_type=document_type).delete()
 
-    auto_verified = result.auto_verified and document_type != 'paid_challan'
+    auto_verified = True
     document = ApplicantDocument.objects.create(
         applicant=applicant,
         document_type=document_type,
@@ -818,40 +788,18 @@ def upload_document(request):
         file_path=saved_path,
         file_size=uploaded_file.size,
         file_type=file_ext,
-        is_verified=auto_verified,
-        verified_at=timezone.now() if auto_verified else None,
+        is_verified=True,
+        verified_at=timezone.now(),
         verification_remarks=result.remarks,
     )
 
-    if document_type == 'paid_challan':
-        app = AdmissionApplication.objects.filter(applicant=applicant, status='challan_pending').first()
-        if app:
-            prev = app.status
-            app.challan_paid = False
-            app.status = 'under_review'
-            app.save(update_fields=['challan_paid', 'status'])
-            _log(
-                app, 'challan_uploaded', request.user, prev, 'under_review', request,
-                remarks=(
-                    f'Paid challan passed OCR validation (confidence={result.confidence:.2f}). '
-                    'Awaiting admin accept/reject.'
-                ),
-            )
-    
-    msg = 'Document uploaded successfully'
-    if document_type == 'paid_challan':
-        msg = (
-            'Paid challan passed system checks. '
-            'Your application is under review — an admin will verify and accept the challan.'
-        )
-    elif auto_verified:
-        msg = 'Document verified automatically.'
+    msg = 'Document uploaded and verified by OCR.'
     
     return Response(
         {
             'message': msg,
             'document_id': document.document_id,
-            'auto_verified': auto_verified,
+            'auto_verified': True,
             'ocr_confidence': round(result.confidence, 3),
             'application_status': (
                 AdmissionApplication.objects.filter(applicant=applicant)
@@ -1057,7 +1005,7 @@ def admin_list_applications(request):
         'applicant', 'applicant__user', 'program', 'program__department'
     ).prefetch_related('preferences', 'decision').filter(
         Q(challan_paid=True)
-        | Q(status__in=['approved', 'rejected', 'registered', 'waitlist'])
+        | Q(status__in=['approved', 'rejected', 'registered'])
     ).exclude(status='draft').order_by('-submitted_at')
 
     tab = request.query_params.get('tab')
@@ -1129,11 +1077,32 @@ def make_decision(request, application_id):
         return Response({'error': 'Application not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     decision_value = request.data.get('decision')
-    if decision_value not in ['approved', 'rejected', 'waitlist']:
+    if decision_value not in ['approved', 'rejected']:
         return Response(
-            {'error': 'decision must be approved, rejected, or waitlist.'},
+            {'error': 'decision must be approved or rejected.'},
             status=status.HTTP_400_BAD_REQUEST
         )
+
+    if application.status in ('registered', 'approved', 'rejected'):
+        return Response(
+            {'error': 'This application has already been decided.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if decision_value == 'approved':
+        if application.status != 'under_review':
+            return Response(
+                {'error': 'Application must be under review before approval.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not application.challan_paid:
+            return Response(
+                {'error': 'Admission fee must be paid before approval.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        docs_ok, docs_err = _required_personal_docs_verified(application.applicant)
+        if not docs_ok:
+            return Response({'error': docs_err}, status=status.HTTP_400_BAD_REQUEST)
 
     remarks_val = request.data.get('remarks', '').strip()
     if not remarks_val:
@@ -1169,7 +1138,7 @@ def make_decision(request, application_id):
         if hasattr(application, 'decision') and application.decision:
             application.decision.delete()
 
-        registration_deadline = timezone.now().date() + timedelta(days=15) if decision_value == 'approved' else None
+        registration_deadline = None
         rejection_reason = request.data.get('rejection_reason', '')
 
         AdmissionDecision.objects.create(
@@ -1190,13 +1159,12 @@ def make_decision(request, application_id):
         elif decision_value == 'approved':
             application.program = selected_program
             application.status = 'approved'
-            application.save(update_fields=['program', 'status'])
+            application.is_documents_verified = True
+            application.save(update_fields=['program', 'status', 'is_documents_verified'])
             registration_info = _register_approved_student(application, request.user)
             if registration_info.get('error'):
+                transaction.set_rollback(True)
                 return Response({'error': registration_info['error']}, status=status.HTTP_400_BAD_REQUEST)
-        else:
-            application.status = decision_value
-            application.save(update_fields=['status'])
 
         new_status = application.status
         _log(application, decision_value, request.user, prev, new_status, request, remarks=remarks_val)
@@ -1245,87 +1213,10 @@ def admin_delete_application(request, application_id):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated, require_permission('admissions.view_application')])
 def admin_verify_document(request, application_id, doc_id):
-    """Admin verifies/approves a specific applicant document"""
-    try:
-        application = AdmissionApplication.objects.select_related('applicant').get(id=application_id)
-        document = ApplicantDocument.objects.get(
-            document_id=doc_id,
-            applicant=application.applicant,
-        )
-    except (AdmissionApplication.DoesNotExist, ApplicantDocument.DoesNotExist):
-        return Response({'error': 'Document or application not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-    doc_level_map = {
-        'matric_marksheet': 'matric', 'matric_certificate': 'matric',
-        'inter_marksheet': 'inter', 'inter_certificate': 'inter',
-    }
-    required_level = doc_level_map.get(document.document_type)
-    if required_level:
-        has_record = application.applicant.academic_records.filter(
-            qualification_level=required_level,
-        ).exists()
-        if not has_record:
-            return Response(
-                {'error': f'Cannot verify document — no {required_level} academic record on file. '
-                          'Applicant must save matching academic details first.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-    document.is_verified = True
-    document.verified_at = timezone.now()
-    document.verified_by = request.user
-    document.save(update_fields=['is_verified', 'verified_at', 'verified_by'])
-
-    return Response({
-        'message': 'Document verified successfully.',
-        'document_id': document.document_id,
-        'is_verified': document.is_verified,
-    })
+    """Manual document verification disabled — OCR handles verification on upload."""
+    return Response(
+        {'error': 'Manual document verification is disabled. Documents are verified automatically by OCR on upload.'},
+        status=status.HTTP_403_FORBIDDEN,
+    )
 
 
-@api_view(['POST'])
-@permission_classes([IsAuthenticated, require_permission('admissions.decide_application')])
-def admin_review_challan(request, application_id):
-    """Accept or reject uploaded admission challan."""
-    try:
-        application = AdmissionApplication.objects.select_related('applicant').get(id=application_id)
-    except AdmissionApplication.DoesNotExist:
-        return Response({'error': 'Application not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-    action = request.data.get('action')
-    remarks = request.data.get('remarks', '').strip()
-
-    if action not in ('accept', 'reject'):
-        return Response({'error': 'action must be accept or reject.'}, status=status.HTTP_400_BAD_REQUEST)
-
-    paid_doc = ApplicantDocument.objects.filter(
-        applicant=application.applicant, document_type='paid_challan'
-    ).first()
-
-    if not paid_doc and action == 'accept':
-        return Response({'error': 'No paid challan document uploaded yet.'}, status=status.HTTP_400_BAD_REQUEST)
-
-    prev = application.status
-
-    if action == 'accept':
-        application.status = 'under_review'
-        application.challan_paid = True
-        if paid_doc:
-            paid_doc.is_verified = True
-            paid_doc.verified_at = timezone.now()
-            paid_doc.verified_by = request.user
-            paid_doc.save(update_fields=['is_verified', 'verified_at', 'verified_by'])
-        application.save(update_fields=['status', 'challan_paid'])
-        _log(application, 'challan_accepted', request.user, prev, 'under_review', request, remarks=remarks or 'Admission challan accepted.')
-        return Response({'message': 'Challan accepted. Application is under review.'})
-
-    application.status = 'challan_pending'
-    application.challan_paid = False
-    application.challan_rejected_at = timezone.now()
-    application.save(update_fields=['status', 'challan_paid', 'challan_rejected_at'])
-    if paid_doc:
-        paid_doc.is_verified = False
-        paid_doc.save(update_fields=['is_verified'])
-    _log(application, 'challan_rejected', request.user, prev, 'challan_pending', request,
-         remarks=remarks or 'Paid challan rejected. Applicant must re-upload.')
-    return Response({'message': 'Challan rejected. Applicant must upload a valid paid challan.'})

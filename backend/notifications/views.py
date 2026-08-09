@@ -4,7 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.utils import timezone
 from django.db.models import Q
-from accounts.permissions import IsAdmin
+from accounts.permissions import IsAdmin, require_permission
 from students.models import Student
 from academics.models import DegreeProgram, Semester
 from .models import NotificationType, Notification, Announcement
@@ -19,6 +19,12 @@ def _recipients_for_announcement(announcement):
     qs = User.objects.filter(is_active=True)
 
     if audience == 'students':
+        if announcement.target_semester_id:
+            from enrollments.models import Enrollment
+            enrolled_student_ids = Enrollment.objects.filter(
+                semester_id=announcement.target_semester_id,
+            ).values_list('student_id', flat=True)
+            return qs.filter(user_type='student', student_profile__student_id__in=enrolled_student_ids)
         return qs.filter(user_type='student')
     if audience in ('faculty', 'teachers'):
         return qs.filter(user_type='teacher')
@@ -33,7 +39,11 @@ def _recipients_for_announcement(announcement):
         except (IndexError, ValueError):
             return qs.none()
     if audience.startswith('semester_') and announcement.target_semester_id:
-        return qs.filter(user_type='student')
+        from enrollments.models import Enrollment
+        enrolled_student_ids = Enrollment.objects.filter(
+            semester_id=announcement.target_semester_id,
+        ).values_list('student_id', flat=True)
+        return qs.filter(user_type='student', student_profile__student_id__in=enrolled_student_ids)
     return qs
 
 
@@ -88,37 +98,6 @@ def mark_all_read(request):
     return Response({'message': 'All notifications marked as read.'})
 
 
-@api_view(['POST'])
-@permission_classes([IsAdmin])
-def send_notification(request):
-    title = (request.data.get('title') or '').strip()
-    message = (request.data.get('message') or request.data.get('content') or '').strip()
-    broadcast = request.data.get('broadcast') or request.data.get('recipient_type') == 'all'
-
-    if broadcast:
-        if not title or not message:
-            return Response(
-                {'error': 'title and message are required.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        announcement = Announcement.objects.create(
-            title=title,
-            content=message,
-            announcement_type=request.data.get('announcement_type', 'general'),
-            target_audience=request.data.get('target_audience', 'all'),
-            created_by=request.user,
-        )
-        _fan_out_announcement_notifications(announcement)
-        return Response(AnnouncementSerializer(announcement).data, status=status.HTTP_201_CREATED)
-
-    data = {**request.data, 'recipient': request.data.get('recipient')}
-    serializer = NotificationSerializer(data=data)
-    if serializer.is_valid():
-        serializer.save()
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def list_announcements(request):
@@ -130,14 +109,19 @@ def list_announcements(request):
     if user_type == 'student':
         student = Student.objects.filter(user=request.user).first()
         if student:
+            from enrollments.models import Enrollment
+            enrolled_semester_ids = list(
+                Enrollment.objects.filter(student=student).values_list('semester_id', flat=True)
+            )
             qs = qs.filter(
                 Q(target_audience='all') |
-                Q(target_audience='students') |
+                Q(target_audience='students', target_semester__isnull=True) |
+                Q(target_audience='students', target_semester_id__in=enrolled_semester_ids) |
                 Q(target_audience=f'batch_{student.batch_year}') |
                 Q(target_audience='specific_program', target_program=student.program)
             )
         else:
-            qs = qs.filter(target_audience__in=['all', 'students'])
+            qs = qs.filter(target_audience__in=['all', 'students'], target_semester__isnull=True)
     elif user_type == 'teacher':
         qs = qs.filter(
             Q(target_audience='all') |
@@ -153,7 +137,7 @@ def list_announcements(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, require_permission('announcements.create_announcement')])
 def create_announcement(request):
     if request.user.user_type not in ['admin', 'teacher']:
         return Response({'error': 'Permission denied. Only Admins and Teachers can create announcements.'}, status=status.HTTP_403_FORBIDDEN)
@@ -265,7 +249,9 @@ def announcement_detail(request, announcement_id):
 
         serializer = AnnouncementSerializer(announcement, data=data, partial=True)
         if serializer.is_valid():
-            serializer.save()
+            updated = serializer.save()
+            if data.get('title') or data.get('content') or data.get('context'):
+                _fan_out_announcement_notifications(updated)
             return Response(serializer.data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 

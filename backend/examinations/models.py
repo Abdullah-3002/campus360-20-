@@ -24,21 +24,27 @@ class ExamType(models.Model):
 
 
 class Examination(models.Model):
+    ASSESSMENT_CATEGORY_CHOICES = [
+        ('quiz', 'Quiz'),
+        ('assignment', 'Assignment'),
+        ('presentation', 'Presentation / Project'),
+        ('mid_term', 'Mid Term'),
+        ('final', 'Final Term'),
+    ]
+
     exam_id      = models.AutoField(primary_key=True)
     course       = models.ForeignKey('academics.Course', on_delete=models.CASCADE, related_name='examinations')
     semester     = models.ForeignKey('academics.Semester', on_delete=models.RESTRICT, related_name='examinations')
     offering     = models.ForeignKey('academics.CourseOffering', on_delete=models.CASCADE, related_name='examinations')
     exam_type    = models.ForeignKey(ExamType, on_delete=models.RESTRICT, related_name='examinations')
+    assessment_category = models.CharField(max_length=20, choices=ASSESSMENT_CATEGORY_CHOICES, default='quiz')
     exam_name    = models.CharField(max_length=200)
-    exam_date    = models.DateField()
-    start_time   = models.TimeField(null=True, blank=True)
-    end_time     = models.TimeField(null=True, blank=True)
-    duration_minutes = models.IntegerField()
+    exam_date    = models.DateField(null=True, blank=True)
     total_marks  = models.DecimalField(max_digits=6, decimal_places=2)
     passing_marks = models.DecimalField(max_digits=6, decimal_places=2)
     weight_percentage = models.DecimalField(
         max_digits=5, decimal_places=2, null=True, blank=True,
-        help_text='Share of final grade (e.g. 10 for 10%). Used for continuous sub-assessments.',
+        help_text='Weight toward final grade. Mid=30, Final=40, continuous categories max 10% each.',
     )
     created_by   = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
@@ -51,30 +57,6 @@ class Examination(models.Model):
 
     def __str__(self):
         return f"{self.exam_name} — {self.course.course_code}"
-
-
-class ExamSchedule(models.Model):
-    schedule_id     = models.AutoField(primary_key=True)
-    exam            = models.ForeignKey(Examination, on_delete=models.CASCADE, related_name='schedules')
-    exam_date       = models.DateField()
-    start_time      = models.TimeField()
-    end_time        = models.TimeField()
-    duration_minutes = models.IntegerField()
-    room_number     = models.CharField(max_length=20)
-    building_name   = models.CharField(max_length=100, blank=True)
-    student_count   = models.IntegerField(null=True, blank=True)
-    invigilator     = models.ForeignKey(
-        'faculty.Faculty', on_delete=models.SET_NULL,
-        null=True, blank=True, related_name='invigilated_exams'
-    )
-    created_by      = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
-        null=True, blank=True, related_name='created_exam_schedules'
-    )
-    created_at      = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        db_table = 'exam_schedule'
 
 
 class Grade(models.Model):
@@ -164,6 +146,7 @@ class Result(models.Model):
     total_credit_hours_earned   = models.IntegerField(null=True, blank=True)
     status                      = models.CharField(max_length=20, choices=STATUS_CHOICES)
     is_published                = models.BooleanField(default=False)
+    promotion_applied           = models.BooleanField(default=False)
     published_date              = models.DateField(null=True, blank=True)
     published_by                = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,

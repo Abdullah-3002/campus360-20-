@@ -9,6 +9,7 @@ urlpatterns = [
     path('auth/logout/', views.logout, name='logout'),
     path('auth/me/', views.get_current_user, name='current-user'),
     path('auth/change-password/', views.change_password, name='change-password'),
+    path('auth/refresh/', views.refresh_token, name='refresh-token'),
     
     # Password reset endpoints
     path('auth/password-reset/request/', views.request_password_reset, name='request-reset'),

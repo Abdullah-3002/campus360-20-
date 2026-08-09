@@ -12,7 +12,7 @@ class Applicant(models.Model):
     first_name = models.CharField(max_length=100)
     last_name = models.CharField(max_length=100)
     father_name = models.CharField(max_length=100, blank=True)
-    cnic = models.CharField(max_length=13, blank=True)
+    cnic = models.CharField(max_length=13, blank=True, unique=True, null=True)
     date_of_birth = models.DateField(null=True, blank=True)
     gender = models.CharField(max_length=10, blank=True)
     phone = models.CharField(max_length=20, blank=True)
@@ -71,7 +71,6 @@ class AdmissionApplication(models.Model):
         ('documents_pending', 'Documents Pending'),
         ('approved','Approved'),
         ('rejected','Rejected'),
-        ('waitlist', 'Waitlist'),
         ('registered', 'Registered'),
     ]
     SESSION_TYPE_CHOICES = [
@@ -185,7 +184,6 @@ class AdmissionDecision(models.Model):
         DECISION_CHOICES = [
             ('approved', 'Approved'),
             ('rejected', 'Rejected'),
-            ('waitlist', 'Waitlist'),
         ]
 
         decision_id = models.AutoField(primary_key=True)
@@ -219,7 +217,6 @@ class AdmissionLog(models.Model):
         ('challan_rejected', 'Challan Rejected'),
         ('approved', 'Approved'),
         ('rejected', 'Rejected'),
-        ('waitlisted', 'Waitlisted'),
         ('registered', 'Registered'),
     ]
 

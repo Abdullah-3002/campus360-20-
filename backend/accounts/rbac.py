@@ -47,14 +47,10 @@ def get_user_permission_names(user) -> set[str]:
         if '*' in legacy:
             return {'*'}
         return set(legacy)
-    perms = set(
+    return set(
         RolePermission.objects.filter(role_id__in=role_ids)
         .values_list('permission__permission_name', flat=True)
     )
-    # Ensure user_type defaults remain available even if role rows are incomplete
-    if legacy:
-        perms |= legacy
-    return perms
 
 
 def user_has_permission(user, permission_name: str) -> bool:

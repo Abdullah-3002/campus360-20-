@@ -11,9 +11,6 @@ urlpatterns = [
     path('challans/me/', views.my_challans, name='my-challans'),
     path('challans/me/<int:challan_id>/download/', views.download_my_challan, name='download-my-challan'),
 
-    path('payments/record/', views.record_payment, name='record-payment'),
-    path('payments/', views.list_payments, name='list-payments'),
-    path('payments/<int:payment_id>/verify/', views.verify_payment, name='verify-payment'),
     path('challans/generate-bulk/', views.generate_semester_challans, name='generate-semester-challans'),
 
     path('finance/dashboard/', views.finance_dashboard, name='finance-dashboard'),

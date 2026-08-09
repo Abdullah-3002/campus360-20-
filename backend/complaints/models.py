@@ -15,12 +15,8 @@ class ComplaintCategory(models.Model):
 
 
 class Complaint(models.Model):
-    PRIORITY_CHOICES = [
-        ('low', 'Low'), ('medium', 'Medium'),
-        ('high', 'High'), ('urgent', 'Urgent'),
-    ]
     STATUS_CHOICES = [
-        ('pending', 'Pending'), ('assigned', 'Assigned'),
+        ('pending', 'Pending'),
         ('in_progress', 'In Progress'), ('resolved', 'Resolved'),
         ('closed', 'Closed'), ('rejected', 'Rejected'),
     ]
@@ -32,34 +28,16 @@ class Complaint(models.Model):
     category     = models.ForeignKey(ComplaintCategory, on_delete=models.RESTRICT, related_name='complaints')
     subject      = models.CharField(max_length=200)
     description  = models.TextField()
-    priority     = models.CharField(max_length=20, choices=PRIORITY_CHOICES, default='medium')
     status       = models.CharField(max_length=30, choices=STATUS_CHOICES, default='pending')
     admin_response = models.TextField(blank=True)
     submitted_at = models.DateTimeField(auto_now_add=True)
     resolved_at  = models.DateTimeField(null=True, blank=True)
-    attachments  = models.CharField(max_length=500, blank=True)
 
     class Meta:
         db_table = 'complaint'
 
     def __str__(self):
         return f"{self.subject} — {self.status}"
-
-
-class ComplaintAssignment(models.Model):
-    assignment_id = models.AutoField(primary_key=True)
-    complaint     = models.ForeignKey(Complaint, on_delete=models.CASCADE, related_name='assignments')
-    assigned_to   = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.RESTRICT, related_name='assigned_complaints'
-    )
-    assigned_by   = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.RESTRICT, related_name='complaint_assignments_made'
-    )
-    assigned_date = models.DateTimeField(auto_now_add=True)
-    remarks       = models.TextField(blank=True)
-
-    class Meta:
-        db_table = 'complaint_assignment'
 
 
 class ComplaintLog(models.Model):
@@ -112,6 +90,7 @@ class Message(models.Model):
 
     class Meta:
         db_table = 'message'
+
 
 class Feedback(models.Model):
     feedback_id  = models.AutoField(primary_key=True)

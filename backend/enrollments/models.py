@@ -31,6 +31,11 @@ class CourseRegistration(models.Model):
         ('withdrawn', 'Withdrawn'),
         ('completed', 'Completed'),
     ]
+    REGISTRATION_TYPE_CHOICES = [
+        ('regular', 'Regular'),
+        ('repeat', 'Repeat'),
+        ('prerequisite_repeat', 'Prerequisite Repeat'),
+    ]
 
     registration_id = models.AutoField(primary_key=True)
     enrollment      = models.ForeignKey(Enrollment, on_delete=models.CASCADE, related_name='course_registrations')
@@ -39,8 +44,9 @@ class CourseRegistration(models.Model):
     student         = models.ForeignKey('students.Student', on_delete=models.CASCADE, related_name='course_registrations')
     registration_date = models.DateField(auto_now_add=True)
     status          = models.CharField(max_length=20, choices=STATUS_CHOICES, default='registered')
-    dropped_date    = models.DateField(null=True, blank=True)
-    drop_reason     = models.TextField(blank=True)
+    registration_type = models.CharField(
+        max_length=30, choices=REGISTRATION_TYPE_CHOICES, default='regular',
+    )
     grade_points    = models.DecimalField(max_digits=3, decimal_places=2, null=True, blank=True)
     created_at      = models.DateTimeField(auto_now_add=True)
 

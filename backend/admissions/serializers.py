@@ -14,10 +14,41 @@ class ApplicantSerializer(serializers.ModelSerializer):
         model = Applicant
         exclude = ['user', 'created_at', 'updated_at']
         extra_kwargs = {
-            'first_name': {'required': False, 'allow_blank': True},
-            'last_name': {'required': False, 'allow_blank': True},
             'profile_image': {'required': False, 'allow_null': True, 'allow_blank': True},
         }
+
+    def validate_cnic(self, value):
+        from accounts.validators import validate_cnic
+        if not value:
+            raise serializers.ValidationError('CNIC is required.')
+        try:
+            normalized = validate_cnic(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+        qs = Applicant.objects.filter(cnic=normalized)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError('This CNIC is already registered to another applicant.')
+        return normalized
+
+    def validate_first_name(self, value):
+        value = (value or '').strip()
+        if not value:
+            raise serializers.ValidationError('First name is required.')
+        return value
+
+    def validate_last_name(self, value):
+        value = (value or '').strip()
+        if not value:
+            raise serializers.ValidationError('Last name is required.')
+        return value
+
+    def validate_father_name(self, value):
+        value = (value or '').strip()
+        if not value:
+            raise serializers.ValidationError('Father name is required.')
+        return value
 
 
 class AcademicRecordSerializer(serializers.ModelSerializer):

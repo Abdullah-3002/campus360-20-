@@ -33,5 +33,4 @@ urlpatterns = [
     path('admin/applications/<int:application_id>/decide/',             views.make_decision,                name='make-decision'),
     path('admin/applications/<int:application_id>/documents/<int:doc_id>/download/', views.admin_download_document, name='admin-download-document'),
     path('admin/applications/<int:application_id>/documents/<int:doc_id>/verify/', views.admin_verify_document, name='admin-verify-document'),
-    path('admin/applications/<int:application_id>/challan-review/', views.admin_review_challan, name='admin-review-challan'),
 ]

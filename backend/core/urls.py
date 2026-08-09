@@ -18,6 +18,7 @@ urlpatterns = [
     path('api/fees/', include('fees.urls')),
     path('api/complaints/', include('complaints.urls')),
     path('api/dashboard/', include('dashboard.urls')),
+    path('api/recommendations/', include('recommendation.urls')),
 ]
 
 # Serve media files during development

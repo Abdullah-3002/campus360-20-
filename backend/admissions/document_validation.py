@@ -405,7 +405,12 @@ def validate_document_upload(
                 'Photograph appears blurry. Please re-upload a clear, in-focus photo.',
                 blur_score=blur,
             )
-        return DocumentValidationResult(True, ocr_text='photograph: ok', blur_score=blur, auto_verified=False)
+        return DocumentValidationResult(
+            True,
+            ocr_text='photograph: ok',
+            blur_score=blur,
+            auto_verified=True,
+        )
 
     if document_type in CNIC_BACK_AUTO_PASS_TYPES:
         ocr = run_ocr(file_bytes, file_ext, max_pages=1)
@@ -442,6 +447,12 @@ def validate_document_upload(
 
     min_len = MIN_OCR_TEXT_LEN.get(document_type, 8)
     if not ocr.text or len(ocr.text) < min_len:
+        if _get_ocr_engine() is None:
+            return DocumentValidationResult(
+                False,
+                'Document verification is unavailable. Please try again later or contact support.',
+                blur_score=ocr.blur_score,
+            )
         return DocumentValidationResult(
             False,
             _low_confidence_message(document_type),
@@ -490,7 +501,7 @@ def validate_document_upload(
             )
 
     checks_ok = True
-    auto = _should_auto_verify(ocr.confidence, checks_ok)
+    auto = checks_ok
 
     return DocumentValidationResult(
         ok=True,

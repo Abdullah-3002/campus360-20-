@@ -129,8 +129,6 @@ class Command(BaseCommand):
                 'end_date': end_date,
                 'mid_term_cutoff_date': today + timedelta(days=60),
                 'marks_grace_end_date': end_date + timedelta(days=7),
-                'registration_start_date': today - timedelta(days=14),
-                'registration_end_date': today + timedelta(days=14),
                 'is_current': True,
             },
         )

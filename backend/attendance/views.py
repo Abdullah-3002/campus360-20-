@@ -8,9 +8,11 @@ from rest_framework.permissions import IsAuthenticated
 from accounts.permissions import require_permission, require_any_permission
 from students.models import Student
 from academics.models import CourseOffering
+from academics.display_utils import offering_teacher_name
 from enrollments.models import CourseRegistration
 from .models import Attendance, AttendanceRecord, StudentAttendanceSummary, LeaveApplication
 from .serializers import AttendanceSerializer, AttendanceRecordSerializer, StudentAttendanceSummarySerializer, LeaveApplicationSerializer
+from academics.policy_utils import get_academic_policy
 
 
 from accounts.access_helpers import get_faculty_profile, teacher_owns_offering, user_is_admin
@@ -54,6 +56,7 @@ def _update_summary(record):
         semester=record.attendance.offering.semester,
     )
     offering = record.attendance.offering
+    was_below = summary.is_below_threshold
     conducted_lectures = Attendance.objects.filter(offering=offering).count()
     summary.total_lectures = max(conducted_lectures, 1)
 
@@ -61,12 +64,6 @@ def _update_summary(record):
         student=record.student,
         attendance__offering=offering,
         status='present'
-    ).count()
-
-    summary.late_count = AttendanceRecord.objects.filter(
-        student=record.student,
-        attendance__offering=offering,
-        status='late'
     ).count()
 
     summary.leave_count = AttendanceRecord.objects.filter(
@@ -80,8 +77,32 @@ def _update_summary(record):
     else:
         summary.attendance_percentage = 100.0
 
-    summary.is_below_threshold = summary.attendance_percentage < 75.0
+    min_pct = float(get_academic_policy().min_attendance_percentage)
+    summary.is_below_threshold = summary.attendance_percentage < min_pct
     summary.save()
+
+    if summary.is_below_threshold and not was_below:
+        from notifications.system_notify import notify_user
+        course_code = offering.course.course_code
+        pct = f'{summary.attendance_percentage:.1f}'
+        notify_user(
+            record.student.user,
+            'Attendance',
+            f'Low attendance — {course_code}',
+            f'Your attendance in {course_code} is {pct}% (below {min_pct:g}% required).',
+            priority='high',
+        )
+        if offering.faculty_id and offering.faculty.user_id:
+            notify_user(
+                offering.faculty.user,
+                'Attendance',
+                f'Student below {min_pct:g}% — {course_code}',
+                (
+                    f'{record.student.registration_number} has {pct}% attendance '
+                    f'in {course_code}. Review required.'
+                ),
+                priority='normal',
+            )
 
 
 @api_view(['POST'])
@@ -254,22 +275,22 @@ def export_attendance_report(request):
         qs = qs.filter(student__program__department_id=department)
     qs = _apply_attendance_filters(qs, request)
 
+    min_pct = float(get_academic_policy().min_attendance_percentage)
     response = HttpResponse(content_type='text/csv')
     response['Content-Disposition'] = 'attachment; filename="attendance_report.csv"'
     writer = csv.writer(response)
     writer.writerow([
         'Registration No', 'Course', 'Teacher', 'Semester',
-        'Total Lectures', 'Attended', 'Late', 'Leave', 'Percentage', 'Below 75%',
+        'Total Lectures', 'Attended', 'Leave', 'Percentage', f'Below {min_pct:g}%',
     ])
     for s in qs:
         writer.writerow([
             s.student.registration_number,
             s.course.course_code,
-            s.offering.faculty.user.username if s.offering_id else '',
+            offering_teacher_name(s.offering, default='—') if s.offering_id else '—',
             s.semester.semester_name,
             s.total_lectures,
             s.attended_lectures,
-            s.late_count,
             s.leave_count,
             f'{s.attendance_percentage:.1f}',
             'Yes' if s.is_below_threshold else 'No',

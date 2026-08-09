@@ -11,7 +11,6 @@ urlpatterns = [
     path('announcements/target-options/', views.get_announcement_target_options, name='announcement-target-options'),
     path('announcements/<int:announcement_id>/', views.announcement_detail, name='announcement-detail'),
 
-    path('admin/send/', views.send_notification, name='send-notification'),
     path('types/', views.list_notification_types, name='notification-types'),
     path('types/create/', views.create_notification_type, name='create-notification-type'),
 ]

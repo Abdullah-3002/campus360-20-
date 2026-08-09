@@ -366,6 +366,15 @@ def manual_promote_student(request, student_id):
         fail_result.status = 'probation'
         fail_result.save(update_fields=['status'])
 
+    published_result = Result.objects.filter(
+        student=student, semester=semester, is_published=True,
+    ).first()
+    if published_result and published_result.promotion_applied:
+        return Response(
+            {'error': 'Promotion already applied for this semester result.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
     promo = promote_student_after_published_result(student, semester, performed_by=request.user)
     student.refresh_from_db()
     return Response({

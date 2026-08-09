@@ -14,25 +14,33 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
 class AttendanceSerializer(serializers.ModelSerializer):
     records       = AttendanceRecordSerializer(many=True, read_only=True)
     course_code   = serializers.CharField(source='offering.course.course_code', read_only=True)
-    faculty_name  = serializers.CharField(source='offering.faculty.user.username', read_only=True)
+    faculty_name  = serializers.SerializerMethodField()
 
     class Meta:
         model = Attendance
         fields = '__all__'
         read_only_fields = ['attendance_id', 'marked_at']
 
+    def get_faculty_name(self, obj):
+        from academics.display_utils import offering_teacher_name
+        return offering_teacher_name(obj.offering, default='—') if obj.offering_id else '—'
+
 
 class StudentAttendanceSummarySerializer(serializers.ModelSerializer):
     course_code   = serializers.CharField(source='course.course_code', read_only=True)
     course_name   = serializers.CharField(source='course.course_name', read_only=True)
     semester_name = serializers.CharField(source='semester.semester_name', read_only=True)
-    faculty_name  = serializers.CharField(source='offering.faculty.user.username', read_only=True)
+    faculty_name  = serializers.SerializerMethodField()
     student_reg   = serializers.CharField(source='student.registration_number', read_only=True)
 
     class Meta:
         model = StudentAttendanceSummary
         fields = '__all__'
         read_only_fields = ['summary_id', 'last_updated_at']
+
+    def get_faculty_name(self, obj):
+        from academics.display_utils import offering_teacher_name
+        return offering_teacher_name(obj.offering, default='—') if obj.offering_id else '—'
 
 
 class LeaveApplicationSerializer(serializers.ModelSerializer):

@@ -1,9 +1,8 @@
 from django.contrib import admin
-from .models import ExamType, Examination, ExamSchedule, Grade, Marks, FinalGrade, Result, ResultApproval
+from .models import ExamType, Examination, Grade, Marks, FinalGrade, Result, ResultApproval
 
 admin.site.register(ExamType)
 admin.site.register(Examination)
-admin.site.register(ExamSchedule)
 admin.site.register(Grade)
 admin.site.register(Marks)
 admin.site.register(FinalGrade)

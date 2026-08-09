@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import ComplaintCategory, Complaint, ComplaintAssignment, ComplaintLog, CommunicationThread, Message, Feedback
+from .models import ComplaintCategory, Complaint, ComplaintLog, CommunicationThread, Message, Feedback
 
 
 class ComplaintCategorySerializer(serializers.ModelSerializer):
@@ -16,13 +16,6 @@ class ComplaintLogSerializer(serializers.ModelSerializer):
         read_only_fields = ['log_id', 'timestamp']
 
 
-class ComplaintAssignmentSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = ComplaintAssignment
-        fields = '__all__'
-        read_only_fields = ['assignment_id', 'assigned_date']
-
-
 class ComplaintSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(source='category.category_name', read_only=True)
     submitted_by_username = serializers.CharField(source='submitted_by.username', read_only=True)
@@ -32,6 +25,20 @@ class ComplaintSerializer(serializers.ModelSerializer):
         model = Complaint
         fields = '__all__'
         read_only_fields = ['complaint_id', 'submitted_at', 'submitted_by', 'status', 'admin_response', 'resolved_at']
+
+    def validate_subject(self, value):
+        value = (value or '').strip()
+        if len(value) < 3:
+            raise serializers.ValidationError('Subject must be at least 3 characters.')
+        if len(value) > 200:
+            raise serializers.ValidationError('Subject cannot exceed 200 characters.')
+        return value
+
+    def validate_description(self, value):
+        value = (value or '').strip()
+        if len(value) < 10:
+            raise serializers.ValidationError('Description must be at least 10 characters.')
+        return value
 
 
 class MessageSerializer(serializers.ModelSerializer):
@@ -50,6 +57,7 @@ class CommunicationThreadSerializer(serializers.ModelSerializer):
         model = CommunicationThread
         fields = '__all__'
         read_only_fields = ['thread_id', 'created_at', 'created_by']
+
 
 class FeedbackSerializer(serializers.ModelSerializer):
     class Meta:

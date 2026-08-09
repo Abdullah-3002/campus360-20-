@@ -72,7 +72,6 @@ def resolve_offering_for_enrollment(course, program, semester, warnings, notify_
         faculty=faculty,
         defaults={
             'offering_type': 'theory',
-            'max_capacity': 40,
             'is_active': True,
         },
     )
@@ -102,16 +101,12 @@ def pick_offering_for_student(course, program, semester, student, warnings):
 
 
 def _notify_missing_teacher(admin_user, course, program):
-    from notifications.models import Notification, NotificationType
-    notif_type, _ = NotificationType.objects.get_or_create(
-        type_name='Academic',
-        defaults={'description': 'Academic updates'},
-    )
-    Notification.objects.create(
-        notification_type=notif_type,
-        recipient=admin_user,
-        title='Missing teacher assignment',
-        message=(
+    from notifications.system_notify import notify_user
+    notify_user(
+        admin_user,
+        'Academic',
+        'Missing teacher assignment',
+        (
             f'No teacher is assigned for {course.course_code} '
             f'in {program.program_name}. Enrolled students may be pending.'
         ),

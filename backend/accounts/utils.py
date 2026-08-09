@@ -12,7 +12,7 @@ def generate_jwt_token(user, session_token: str):
         'email': user.email,
         'user_type': user.user_type,
         'sid': session_token,
-        'exp': datetime.utcnow() + timedelta(hours=24),
+        'exp': datetime.utcnow() + timedelta(minutes=20),
         'iat': datetime.utcnow(),
     }
     token = jwt.encode(payload, settings.SECRET_KEY, algorithm='HS256')
@@ -21,7 +21,7 @@ def generate_jwt_token(user, session_token: str):
 def create_login_session(user, request):
     """Create a new login session"""
     session_token = str(uuid.uuid4())
-    expires_at = timezone.now() + timedelta(days=7)
+    expires_at = timezone.now() + timedelta(hours=2)
     
     # Get client IP and device info
     x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')

@@ -1,4 +1,5 @@
 import uuid
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -6,8 +7,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from accounts.permissions import require_permission, require_any_permission, IsFinanceOfficer
 from students.models import Student
-from .models import FeeStructure, Challan, Payment
-from .serializers import FeeStructureSerializer, ChallanSerializer, PaymentSerializer
+from .models import FeeStructure, Challan
+from .serializers import FeeStructureSerializer, ChallanSerializer
 
 
 @api_view(['GET'])
@@ -88,70 +89,6 @@ def list_challans(request):
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated, IsFinanceOfficer])
-def record_payment(request):
-    challan_id = request.data.get('challan')
-    try:
-        challan = Challan.objects.get(challan_id=challan_id)
-    except Challan.DoesNotExist:
-        return Response({'error': 'Challan not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-    receipt_number = f"RCP-{timezone.now().year}-{str(uuid.uuid4().int)[:6]}"
-    serializer = PaymentSerializer(data=request.data)
-    if serializer.is_valid():
-        payment = serializer.save(
-            receipt_number=receipt_number,
-            recorded_by=request.user
-        )
-        challan.amount_paid += payment.amount
-        if challan.amount_paid >= challan.total_amount:
-            challan.status = 'paid'
-        else:
-            challan.status = 'partial'
-        challan.save(update_fields=['amount_paid', 'status'])
-        return Response(PaymentSerializer(payment).data, status=status.HTTP_201_CREATED)
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-
-@api_view(['GET'])
-@permission_classes([IsAuthenticated, IsFinanceOfficer])
-def list_payments(request):
-    qs = Payment.objects.select_related('student', 'challan', 'verified_by').order_by('-created_at')
-    verified = request.query_params.get('verified')
-    if verified == 'true':
-        qs = qs.filter(verified_by__isnull=False)
-    elif verified == 'false':
-        qs = qs.filter(verified_by__isnull=True)
-    return Response(PaymentSerializer(qs, many=True).data)
-
-
-@api_view(['POST'])
-@permission_classes([IsAuthenticated, IsFinanceOfficer])
-def verify_payment(request, payment_id):
-    try:
-        payment = Payment.objects.select_related('challan').get(payment_id=payment_id)
-    except Payment.DoesNotExist:
-        return Response({'error': 'Payment not found.'}, status=status.HTTP_404_NOT_FOUND)
-    if payment.verified_by_id:
-        return Response({'error': 'Payment already verified.'}, status=status.HTTP_400_BAD_REQUEST)
-
-    payment.verified_by = request.user
-    payment.remarks = request.data.get('remarks', payment.remarks)
-    payment.save(update_fields=['verified_by', 'remarks'])
-
-    challan = payment.challan
-    if challan.amount_paid >= challan.total_amount:
-        challan.status = 'paid'
-    else:
-        challan.status = 'partial'
-    challan.save(update_fields=['status'])
-
-    from accounts.audit import log_audit
-    log_audit(request, 'verify_payment', 'payment', payment.payment_id)
-    return Response(PaymentSerializer(payment).data)
-
-
-@api_view(['POST'])
-@permission_classes([IsAuthenticated, IsFinanceOfficer])
 def generate_semester_challans(request):
     """Generate fee challans for all active students in a semester."""
     semester_id = request.data.get('semester_id')
@@ -193,7 +130,17 @@ def generate_semester_challans(request):
 
 
 def _user_is_finance(user):
-    return user.user_type == 'finance_officer' or user.is_superuser
+    from accounts.rbac import user_has_permission
+    if not user or not user.is_authenticated:
+        return False
+    if user.is_superuser or user_has_permission(user, 'system.admin_access'):
+        return True
+    if user.user_type != 'finance_officer':
+        return False
+    return (
+        user_has_permission(user, 'fees.view_fees')
+        or user_has_permission(user, 'fees.manage_fees')
+    )
 
 
 @api_view(['GET'])
@@ -311,8 +258,6 @@ def mark_admission_challan_paid(request, application_id):
         return Response({'error': 'Finance officer access only.'}, status=status.HTTP_403_FORBIDDEN)
 
     from admissions.models import AdmissionApplication
-    from notifications.models import Notification, NotificationType
-    from accounts.models import User
 
     try:
         application = AdmissionApplication.objects.select_related('applicant__user', 'program').get(
@@ -329,26 +274,54 @@ def mark_admission_challan_paid(request, application_id):
         application.challan_paid = True
         application.status = 'under_review'
         application.save(update_fields=['challan_paid', 'status'])
-        notif_type, _ = NotificationType.objects.get_or_create(
-            type_name='Admissions',
-            defaults={'description': 'Admission updates'},
+        from notifications.system_notify import notify_admins, notify_user
+        notify_admins(
+            'Admissions',
+            'Admission fee received',
+            (
+                f'Application {application.application_number} fee marked paid. '
+                'Ready for admin review.'
+            ),
         )
-        for admin in User.objects.filter(user_type='admin', is_active=True):
-            Notification.objects.create(
-                notification_type=notif_type,
-                recipient=admin,
-                title='Admission fee received',
-                message=(
-                    f'Application {application.application_number} fee marked paid. '
-                    'Ready for admin review.'
-                ),
-                priority='high',
-            )
-        return Response({'message': 'Admission fee marked paid. Admin notified.'})
+        notify_user(
+            application.applicant.user,
+            'Admissions',
+            'Admission fee confirmed',
+            (
+                f'Your admission fee for application {application.application_number} '
+                'has been confirmed. Your application is now under admin review.'
+            ),
+        )
+        return Response({'message': 'Admission fee marked paid. Admin and applicant notified.'})
 
     application.challan_paid = False
-    application.save(update_fields=['challan_paid'])
+    application.status = 'challan_pending'
+    application.save(update_fields=['challan_paid', 'status'])
     return Response({'message': 'Admission marked not paid.'})
+
+
+def _revoke_semester_registrations(student, semester):
+    """Drop active registrations when a semester challan is reversed to unpaid."""
+    from enrollments.models import CourseRegistration, Enrollment
+
+    enrollment = Enrollment.objects.filter(student=student, semester=semester).first()
+    if not enrollment:
+        return
+
+    regs = CourseRegistration.objects.filter(
+        enrollment=enrollment, status='registered',
+    ).select_related('offering')
+
+    for reg in regs:
+        if reg.offering_id:
+            offering = reg.offering
+            offering.enrolled_count = max(0, offering.enrolled_count - 1)
+            offering.save(update_fields=['enrolled_count'])
+        reg.delete()
+
+    enrollment.total_credit_hours_registered = 0
+    enrollment.status = 'withdrawn'
+    enrollment.save(update_fields=['total_credit_hours_registered', 'status'])
 
 
 @api_view(['POST'])
@@ -364,19 +337,54 @@ def mark_student_challan_paid(request, challan_id):
         return Response({'error': 'Challan not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     paid = request.data.get('paid', True)
+    enrollment_result = None
+
     if paid:
-        challan.amount_paid = challan.total_amount
-        challan.status = 'paid'
+        from enrollments.promotion import enroll_student_for_semester
+        from notifications.system_notify import notify_user
+        try:
+            with transaction.atomic():
+                enrollment_result = enroll_student_for_semester(
+                    challan.student, challan.semester, performed_by=request.user,
+                )
+                challan.amount_paid = challan.total_amount
+                challan.status = 'paid'
+                challan.save(update_fields=['amount_paid', 'status'])
+        except Exception as exc:
+            return Response(
+                {'error': f'Payment recorded failed: enrollment error — {exc}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        courses = enrollment_result.get('enrolled_courses') or []
+        if courses:
+            notify_user(
+                challan.student.user,
+                'Registration',
+                'Course registration complete',
+                f'Semester fee received. Registered courses: {", ".join(courses)}.',
+                priority='high',
+            )
+        elif enrollment_result.get('registration_blocked'):
+            notify_user(
+                challan.student.user,
+                'Finance',
+                'Registration still blocked',
+                enrollment_result.get('warnings', ['Contact Finance Office.'])[0],
+                priority='high',
+            )
     else:
         challan.amount_paid = 0
         challan.status = 'pending'
-    challan.save(update_fields=['amount_paid', 'status'])
-
-    enrollment_result = None
-    if paid:
-        from enrollments.promotion import enroll_student_for_semester
-        enrollment_result = enroll_student_for_semester(
-            challan.student, challan.semester, performed_by=request.user,
+        challan.save(update_fields=['amount_paid', 'status'])
+        _revoke_semester_registrations(challan.student, challan.semester)
+        from notifications.system_notify import notify_user
+        notify_user(
+            challan.student.user,
+            'Finance',
+            'Registration suspended',
+            'Semester fee marked unpaid. Course registrations for this semester have been removed. Contact the Finance Office.',
+            priority='high',
         )
 
     return Response({

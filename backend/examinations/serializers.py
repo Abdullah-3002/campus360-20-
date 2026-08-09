@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from .models import (
-    ExamType, Examination, ExamSchedule, Grade, Marks, FinalGrade,
+    ExamType, Examination, Grade, Marks, FinalGrade,
     Result, ResultApproval, MarksEditPermission, OfferingMarksEditRequest,
 )
 
@@ -12,15 +12,7 @@ class ExamTypeSerializer(serializers.ModelSerializer):
         read_only_fields = ['exam_type_id']
 
 
-class ExamScheduleSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = ExamSchedule
-        fields = '__all__'
-        read_only_fields = ['schedule_id', 'created_at']
-
-
 class ExaminationSerializer(serializers.ModelSerializer):
-    schedules    = ExamScheduleSerializer(many=True, read_only=True)
     course_code  = serializers.CharField(source='course.course_code', read_only=True)
     exam_type_name = serializers.CharField(source='exam_type.type_name', read_only=True)
 
@@ -77,7 +69,7 @@ class ResultApprovalSerializer(serializers.ModelSerializer):
 class MarksEditPermissionSerializer(serializers.ModelSerializer):
     student_reg = serializers.CharField(source='student.registration_number', read_only=True)
     student_name = serializers.CharField(source='student.user.username', read_only=True)
-    faculty_name = serializers.CharField(source='offering.faculty.user.username', read_only=True)
+    faculty_name = serializers.SerializerMethodField()
     course_code = serializers.CharField(source='offering.course.course_code', read_only=True)
     teacher_name = serializers.CharField(source='granted_to.user.username', read_only=True)
     exam_name = serializers.CharField(source='examination.exam_name', read_only=True)
@@ -86,6 +78,10 @@ class MarksEditPermissionSerializer(serializers.ModelSerializer):
         model = MarksEditPermission
         fields = '__all__'
         read_only_fields = ['permission_id', 'created_at', 'granted_by', 'granted_to', 'reviewed_at']
+
+    def get_faculty_name(self, obj):
+        from academics.display_utils import offering_teacher_name
+        return offering_teacher_name(obj.offering, default='—') if obj.offering_id else '—'
 
 
 class OfferingMarksEditRequestSerializer(serializers.ModelSerializer):

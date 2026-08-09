@@ -112,7 +112,7 @@ def login(request):
             'token': token,
             'session_id': session.session_id,
             'session_token': session.session_token,
-            'expires_in': '24 hours'
+            'expires_in': '20 minutes'
         }, status=status.HTTP_200_OK)
     
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -193,8 +193,9 @@ def request_password_reset(request):
 
         if user:
             token, _expires_at = generate_password_reset_token(user)
-            reset_link = f"{request.build_absolute_uri('/').rstrip('/')}/reset-password?token={token}"
-            # TODO: send_reset_email(user.email, reset_link)
+            frontend_base = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173').rstrip('/')
+            reset_link = f"{frontend_base}/reset-password?token={token}"
+            # Email delivery can be wired here when SMTP is configured.
             if settings.DEBUG:
                 return Response({
                     'message': 'If an account exists for this email, a reset link has been sent.',
@@ -241,6 +242,49 @@ def confirm_password_reset(request):
             return Response({'error': 'Invalid or expired reset token'}, status=status.HTTP_400_BAD_REQUEST)
     
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def refresh_token(request):
+    """Issue a new JWT when the login session is still active (extends working session beyond 20 min JWT)."""
+    auth_header = request.headers.get('Authorization', '')
+    if not auth_header.startswith('Bearer '):
+        return Response({'error': 'Authorization required.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+    token = auth_header[7:]
+    try:
+        payload = jwt.decode(
+            token, settings.SECRET_KEY, algorithms=['HS256'],
+            options={'verify_exp': False},
+        )
+    except jwt.InvalidTokenError:
+        return Response({'error': 'Invalid token.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+    sid = payload.get('sid')
+    user_id = payload.get('user_id')
+    if not sid or not user_id:
+        return Response({'error': 'Invalid token payload.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+    session = LoginSession.objects.filter(
+        session_token=sid,
+        user_id=user_id,
+        is_active=True,
+        expires_at__gt=timezone.now(),
+    ).first()
+    if not session:
+        return Response({'error': 'Session expired. Please login again.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+    user = User.objects.filter(user_id=user_id, is_active=True).first()
+    if not user:
+        return Response({'error': 'User not found.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+    new_token = generate_jwt_token(user, sid)
+    return Response({
+        'token': new_token,
+        'expires_in': '20 minutes',
+        'session_expires_at': session.expires_at.isoformat(),
+    })
+
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])

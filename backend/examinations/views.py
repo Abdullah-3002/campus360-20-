@@ -13,12 +13,13 @@ from students.models import Student
 from academics.models import CourseOffering
 from enrollments.models import CourseRegistration
 from .models import (
-    ExamType, Examination, ExamSchedule, Grade, Marks, FinalGrade, Result, ResultApproval,
+    ExamType, Examination, Grade, Marks, FinalGrade, Result, ResultApproval,
     MarksEditPermission, OfferingMarksEditRequest,
 )
-from .marks_locking import can_edit_exam_marks, exam_edit_status, get_semester_phase, get_mid_term_cutoff, get_grace_end
+from .marks_locking import can_edit_exam_marks, exam_edit_status, get_semester_phase, get_mid_term_cutoff, get_grace_end, offering_submission_locked
+from .duration_utils import parse_unlock_duration, format_unlock_duration
 from .serializers import (
-    ExamTypeSerializer, ExaminationSerializer, ExamScheduleSerializer,
+    ExamTypeSerializer, ExaminationSerializer,
     GradeSerializer, MarksSerializer, FinalGradeSerializer,
     ResultSerializer, ResultApprovalSerializer, MarksEditPermissionSerializer,
     OfferingMarksEditRequestSerializer,
@@ -145,34 +146,6 @@ def initialize_semester_assessments(request):
     })
 
 
-@api_view(['POST'])
-@permission_classes([IsAuthenticated, IsAdmin])
-def bulk_schedule_formal_exams(request):
-    """Apply room/time schedule to all Mid Term and Final exams in a semester."""
-    from .assessment_setup import bulk_schedule_formal_exams as do_bulk_schedule
-
-    semester_id = request.data.get('semester_id')
-    if not semester_id:
-        return Response({'error': 'semester_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
-
-    result = do_bulk_schedule(
-        semester_id,
-        {
-            'mid_term': request.data.get('mid_term'),
-            'final_term': request.data.get('final_term'),
-        },
-        created_by=request.user,
-    )
-    if result.get('error'):
-        return Response(result, status=status.HTTP_404_NOT_FOUND)
-
-    log_audit(request, 'bulk_schedule_formal_exams', 'semester', semester_id, new_value=result)
-    return Response({
-        'message': f'Scheduled {result["scheduled"]} formal exam(s).',
-        **result,
-    })
-
-
 @api_view(['GET', 'PUT', 'DELETE'])
 @permission_classes([IsAuthenticated, require_any_permission(
     'examinations.view_examination', 'examinations.update_examination',
@@ -195,6 +168,13 @@ def examination_detail(request, exam_id):
     if request.method == 'PUT':
         if not user_has_permission(request.user, 'examinations.update_examination'):
             return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
+        if request.user.user_type != 'admin' and offering_submission_locked(exam.offering):
+            return Response(
+                {'error': 'Course marks are locked. Request admin approval to edit assessments.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if exam.assessment_category in ('mid_term', 'final'):
+            return Response({'error': 'Mid Term and Final weights are fixed (30% / 40%) and cannot be edited.'}, status=status.HTTP_400_BAD_REQUEST)
         serializer = ExaminationSerializer(exam, data=request.data, partial=True)
         if serializer.is_valid():
             serializer.save()
@@ -203,22 +183,13 @@ def examination_detail(request, exam_id):
 
     if not user_has_permission(request.user, 'examinations.delete_examination'):
         return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
+    if request.user.user_type != 'admin' and offering_submission_locked(exam.offering):
+        return Response(
+            {'error': 'Course marks are locked. Request admin approval to delete assessments.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
     exam.delete()
     return Response({'message': 'Examination deleted.'}, status=status.HTTP_204_NO_CONTENT)
-
-
-@api_view(['POST'])
-@permission_classes([IsAdmin])
-def add_exam_schedule(request, exam_id):
-    try:
-        exam = Examination.objects.get(exam_id=exam_id)
-    except Examination.DoesNotExist:
-        return Response({'error': 'Examination not found.'}, status=status.HTTP_404_NOT_FOUND)
-    serializer = ExamScheduleSerializer(data={**request.data, 'exam': exam.exam_id})
-    if serializer.is_valid():
-        serializer.save()
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
 # ── MARKS ─────────────────────────────────────────────────────
@@ -234,7 +205,7 @@ def _can_edit_offering_marks(offering, user, student_id=None):
     """Legacy offering-level check; prefer can_edit_exam_marks for exam-aware locking."""
     if user.user_type == 'admin':
         return True
-    if offering.marks_locked:
+    if offering_submission_locked(offering):
         faculty = _get_faculty(user)
         if not faculty:
             return False
@@ -450,10 +421,7 @@ def enter_marks(request, exam_id):
 
 
 @api_view(['PUT'])
-@permission_classes([IsAuthenticated, require_any_permission(
-    'examinations.view_examination', 'examinations.create_examination',
-    'examinations.enter_marks', 'examinations.view_marks',
-)])
+@permission_classes([IsAuthenticated, require_permission('examinations.enter_marks')])
 def update_marks(request, marks_id):
     try:
         marks = Marks.objects.select_related('exam__offering', 'exam__exam_type', 'exam__semester').get(marks_id=marks_id)
@@ -558,7 +526,7 @@ def create_result(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAdmin])
+@permission_classes([IsAuthenticated, require_permission('examinations.publish_results')])
 def publish_result(request, result_id):
     try:
         result = Result.objects.select_related('student', 'semester').get(result_id=result_id)
@@ -567,6 +535,9 @@ def publish_result(request, result_id):
 
     if not ResultApproval.objects.filter(result=result).exists():
         return Response({'error': 'Result must be approved before publishing.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    if result.is_published:
+        return Response({'error': 'Result is already published.'}, status=status.HTTP_400_BAD_REQUEST)
 
     result.is_published = True
     result.published_date = timezone.now().date()
@@ -594,10 +565,7 @@ def publish_result(request, result_id):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated, require_any_permission(
-    'examinations.view_examination', 'examinations.create_examination',
-    'examinations.enter_marks', 'examinations.view_marks',
-)])
+@permission_classes([IsAuthenticated, require_permission('examinations.enter_marks')])
 def compute_offering_grades(request, offering_id):
     try:
         offering = CourseOffering.objects.select_related('faculty', 'course', 'semester').get(offering_id=offering_id)
@@ -622,14 +590,18 @@ def unlock_offering_marks(request, offering_id):
     except CourseOffering.DoesNotExist:
         return Response({'error': 'Course offering not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    hours = int(request.data.get('hours', 24))
+    try:
+        duration = parse_unlock_duration(request.data, default_hours=24, default_minutes=0)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
     faculty_id = request.data.get('faculty_id')
     student_id = request.data.get('student_id')
     exam_id = request.data.get('exam_id')
     reason = request.data.get('reason', '')
 
-    offering.marks_locked = False
-    offering.marks_unlock_until = timezone.now() + timedelta(hours=hours)
+    offering.marks_locked = True
+    offering.marks_unlock_until = timezone.now() + duration
     offering.save(update_fields=['marks_locked', 'marks_unlock_until'])
 
     if faculty_id:
@@ -649,9 +621,11 @@ def unlock_offering_marks(request, offering_id):
                 reviewed_at=timezone.now(),
             )
 
-    log_audit(request, 'unlock_marks', 'course_offering', offering.offering_id, new_value={'hours': hours, 'student_id': student_id})
+    log_audit(request, 'unlock_marks', 'course_offering', offering.offering_id, new_value={
+        'duration': format_unlock_duration(duration), 'student_id': student_id,
+    })
     return Response({
-        'message': f'Course marks unlocked for {hours} hours.',
+        'message': f'Course marks unlocked for {format_unlock_duration(duration)}.',
         'marks_unlock_until': offering.marks_unlock_until,
         'marks_locked': offering.marks_locked,
     })
@@ -688,6 +662,17 @@ def _publish_single_result(result, performed_by):
     from enrollments.promotion import promote_student_after_published_result
     from academics.policy_utils import apply_standing_after_publish
 
+    if result.is_published:
+        return {
+            'student_id': result.student_id,
+            'registration_number': result.student.registration_number,
+            'student_name': result.student.user.username,
+            'result_status': result.status,
+            'already_published': True,
+            'promotion': {'promoted': False, 'reason': 'Result already published.'},
+            'standing': {},
+        }
+
     result.is_published = True
     result.published_date = timezone.now().date()
     result.published_by = performed_by
@@ -711,7 +696,7 @@ def _publish_single_result(result, performed_by):
 
 
 @api_view(['POST'])
-@permission_classes([IsAdmin])
+@permission_classes([IsAuthenticated, require_permission('examinations.publish_results')])
 def publish_semester_results(request):
     """Publish all approved, unpublished results for a semester."""
     semester_id = request.data.get('semester_id')
@@ -779,20 +764,6 @@ def publish_semester_results(request):
     })
 
 
-@api_view(['GET'])
-@permission_classes([IsAuthenticated, require_any_permission(
-    'examinations.view_examination', 'examinations.create_examination',
-    'examinations.enter_marks', 'examinations.view_marks',
-)])
-def list_exam_schedules(request, exam_id):
-    try:
-        exam = Examination.objects.get(exam_id=exam_id)
-    except Examination.DoesNotExist:
-        return Response({'error': 'Examination not found.'}, status=status.HTTP_404_NOT_FOUND)
-    schedules = ExamSchedule.objects.filter(exam=exam).select_related('invigilator')
-    return Response(ExamScheduleSerializer(schedules, many=True).data)
-
-
 @api_view(['POST'])
 @permission_classes([IsAuthenticated, require_any_permission(
     'examinations.view_examination', 'examinations.create_examination',
@@ -809,7 +780,10 @@ def request_marks_edit(request):
     student_id = request.data.get('student_id')
     exam_id = request.data.get('exam_id')
     reason = request.data.get('reason', '')
-    hours = int(request.data.get('hours', 48))
+    try:
+        duration = parse_unlock_duration(request.data, default_hours=48, default_minutes=0)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
     if not offering_id or not student_id or not exam_id:
         return Response({'error': 'offering_id, student_id, and exam_id are required.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -837,7 +811,7 @@ def request_marks_edit(request):
         examination=exam,
         granted_by=request.user,
         granted_to=faculty,
-        expires_at=timezone.now() + timedelta(hours=hours),
+        expires_at=timezone.now() + duration,
         reason=reason or lock_reason,
         request_status='pending',
         is_active=False,
@@ -881,10 +855,20 @@ def review_marks_edit_request(request, permission_id):
     perm.review_notes = request.data.get('review_notes', '')
     perm.reviewed_at = timezone.now()
     if action == 'approve':
-        hours = int(request.data.get('hours', 48))
+        raw_hours = request.data.get('hours')
+        raw_minutes = request.data.get('minutes')
+        if raw_hours not in (None, '') or raw_minutes not in (None, ''):
+            try:
+                duration = parse_unlock_duration(request.data, default_hours=0, default_minutes=0)
+            except ValueError as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            perm.expires_at = timezone.now() + duration
+        elif perm.expires_at <= timezone.now():
+            perm.expires_at = timezone.now() + parse_unlock_duration(
+                {}, default_hours=48, default_minutes=0,
+            )
         perm.request_status = 'approved'
         perm.is_active = True
-        perm.expires_at = timezone.now() + timedelta(hours=hours)
     else:
         perm.request_status = 'rejected'
         perm.is_active = False
@@ -914,23 +898,25 @@ def revoke_marks_edit_request(request, permission_id):
     })
 
 
-def _continuous_weight_used(offering) -> Decimal:
+def _category_weight_used(offering, category: str) -> Decimal:
     total = Decimal('0')
-    for exam in Examination.objects.filter(offering=offering).select_related('exam_type'):
-        period = exam.exam_type.marks_period or 'pre_mid'
-        if period != 'pre_mid':
-            continue
+    for exam in Examination.objects.filter(offering=offering, assessment_category=category):
         if exam.weight_percentage is not None:
             total += Decimal(str(exam.weight_percentage))
-        elif exam.exam_type.type_name == 'Continuous Assessment':
-            total += exam.exam_type.weightage_percentage
     return total
 
 
+CATEGORY_WEIGHT_CAP = {
+    'quiz': Decimal('10'),
+    'assignment': Decimal('10'),
+    'presentation': Decimal('10'),
+}
+
+
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, require_permission('examinations.create_examination')])
 def create_continuous_assessment(request):
-    """Teacher adds a continuous assessment component (total continuous weight cap 30%)."""
+    """Teacher adds quiz, assignment, or presentation (max 10% each, 30% total continuous)."""
     if request.user.user_type != 'teacher':
         return Response({'error': 'Teachers only.'}, status=status.HTTP_403_FORBIDDEN)
     faculty = _get_faculty(request.user)
@@ -941,10 +927,17 @@ def create_continuous_assessment(request):
     exam_name = (request.data.get('exam_name') or '').strip()
     weight = request.data.get('weight_percentage')
     total_marks = request.data.get('total_marks', 100)
+    category = (request.data.get('assessment_category') or 'quiz').strip().lower()
+
+    if category not in CATEGORY_WEIGHT_CAP:
+        return Response(
+            {'error': 'assessment_category must be quiz, assignment, or presentation.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     if not offering_id or not exam_name or weight is None:
         return Response(
-            {'error': 'offering_id, exam_name, and weight_percentage are required.'},
+            {'error': 'offering_id, exam_name, assessment_category, and weight_percentage are required.'},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
@@ -955,26 +948,39 @@ def create_continuous_assessment(request):
 
     if offering.faculty_id != faculty.faculty_id:
         return Response({'error': 'You can only manage your own courses.'}, status=status.HTTP_403_FORBIDDEN)
-    if offering.marks_locked:
+    if offering_submission_locked(offering):
         return Response({'error': 'Course marks are locked. Request an edit from admin first.'}, status=status.HTTP_403_FORBIDDEN)
 
     weight_dec = Decimal(str(weight))
-    if weight_dec <= 0 or weight_dec > 30:
-        return Response({'error': 'weight_percentage must be between 0 and 30.'}, status=status.HTTP_400_BAD_REQUEST)
+    cap = CATEGORY_WEIGHT_CAP[category]
+    if weight_dec <= 0 or weight_dec > cap:
+        return Response({'error': f'weight_percentage must be between 0 and {cap} for {category}.'}, status=status.HTTP_400_BAD_REQUEST)
 
-    used = _continuous_weight_used(offering)
-    if used + weight_dec > Decimal('30'):
+    used = _category_weight_used(offering, category)
+    if used + weight_dec > cap:
         return Response(
-            {'error': f'Continuous assessments cannot exceed 30% (currently {used}%, requested {weight_dec}%).'},
+            {'error': f'{category.title()} assessments cannot exceed {cap}% (currently {used}%, requested {weight_dec}%).'},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    exam_type = ExamType.objects.filter(marks_period='pre_mid').first()
+    continuous_total = sum(_category_weight_used(offering, c) for c in CATEGORY_WEIGHT_CAP) + weight_dec
+    if continuous_total > Decimal('30'):
+        return Response(
+            {'error': f'Total continuous weight cannot exceed 30% (would be {continuous_total}%).'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    from .marks_locking import get_semester_phase, PHASE_FIRST_HALF, PERIOD_PRE_MID, PERIOD_POST_MID
+
+    phase = get_semester_phase(offering.semester)
+    marks_period = PERIOD_PRE_MID if phase == PHASE_FIRST_HALF else PERIOD_POST_MID
+
+    exam_type = ExamType.objects.filter(marks_period=marks_period).first()
     if not exam_type:
         exam_type = ExamType.objects.create(
-            type_name='Continuous Assessment',
-            weightage_percentage=Decimal('30'),
-            marks_period='pre_mid',
+            type_name='Continuous Assessment' if marks_period == PERIOD_PRE_MID else 'Post-Mid Assessment',
+            weightage_percentage=Decimal('30') if marks_period == PERIOD_PRE_MID else Decimal('20'),
+            marks_period=marks_period,
         )
 
     exam = Examination.objects.create(
@@ -982,9 +988,9 @@ def create_continuous_assessment(request):
         semester=offering.semester,
         offering=offering,
         exam_type=exam_type,
+        assessment_category=category,
         exam_name=exam_name,
         exam_date=timezone.now().date(),
-        duration_minutes=60,
         total_marks=Decimal(str(total_marks)),
         passing_marks=Decimal(str(total_marks)) / Decimal('2'),
         weight_percentage=weight_dec,
@@ -1025,7 +1031,7 @@ def offering_marks_edit_requests(request):
     except CourseOffering.DoesNotExist:
         return Response({'error': 'Completed course not found for your account.'}, status=status.HTTP_404_NOT_FOUND)
 
-    if not offering.marks_locked:
+    if not offering_submission_locked(offering):
         return Response({'error': 'Marks are not locked yet — edit directly without a request.'}, status=status.HTTP_400_BAD_REQUEST)
 
     if OfferingMarksEditRequest.objects.filter(offering=offering, status='pending').exists():
@@ -1084,8 +1090,19 @@ def review_offering_marks_edit_request(request, request_id):
 
     if action == 'approve':
         offering = edit_req.offering
-        offering.marks_locked = False
-        offering.marks_unlock_until = None
+        raw_hours = request.data.get('hours')
+        raw_minutes = request.data.get('minutes')
+        if raw_hours not in (None, '') or raw_minutes not in (None, ''):
+            try:
+                duration = parse_unlock_duration(request.data, default_hours=0, default_minutes=0)
+            except ValueError as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            offering.marks_unlock_until = timezone.now() + duration
+        else:
+            offering.marks_unlock_until = timezone.now() + parse_unlock_duration(
+                {}, default_hours=48, default_minutes=0,
+            )
+        offering.marks_locked = True
         offering.save(update_fields=['marks_locked', 'marks_unlock_until'])
 
     from notifications.models import Notification, NotificationType

@@ -109,6 +109,10 @@ APPLICANT_PERMS = {
     'admissions.submit_application', 'admissions.view_own_application',
 }
 
+FINANCE_PERMS = {
+    'fees.view_fees', 'fees.manage_fees', 'admissions.view_application',
+}
+
 
 class Command(BaseCommand):
     help = 'Seed RBAC roles, permissions, and role-permission mappings'
@@ -129,6 +133,7 @@ class Command(BaseCommand):
             ('Teacher', 'Faculty member', True),
             ('Student', 'Enrolled student', True),
             ('Applicant', 'Admission applicant', True),
+            ('Finance Officer', 'Finance office staff', True),
         ]:
             role, _ = Role.objects.update_or_create(
                 role_name=rname,
@@ -144,6 +149,7 @@ class Command(BaseCommand):
             'Teacher': TEACHER_PERMS,
             'Student': STUDENT_PERMS,
             'Applicant': APPLICANT_PERMS,
+            'Finance Officer': FINANCE_PERMS,
         }
         for rname, pnames in mapping.items():
             RolePermission.objects.filter(role=roles[rname]).delete()

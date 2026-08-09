@@ -2,13 +2,12 @@ from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from accounts.permissions import IsAdminOrTeacher, IsSuperuser
+from accounts.permissions import IsAdminOrTeacher, IsSuperuser, require_permission
 from accounts.access_helpers import can_view_offering_roster, get_faculty_profile
 from .models import CourseOffering
 from .offering_serializers import (
     CourseOfferingSerializer,
     CourseOfferingCreateSerializer,
-    CourseOfferingScheduleSerializer,
 )
 from enrollments.models import CourseRegistration
 
@@ -173,21 +172,6 @@ def get_my_offerings(request):
     return Response(rows)
 
 
-@api_view(['POST'])
-@permission_classes([IsAuthenticated, IsSuperuser])
-def add_offering_schedule(request, offering_id):
-    try:
-        offering = CourseOffering.objects.get(offering_id=offering_id)
-    except CourseOffering.DoesNotExist:
-        return Response({'error': 'Course offering not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-    serializer = CourseOfferingScheduleSerializer(data={**request.data, 'offering': offering.offering_id})
-    if serializer.is_valid():
-        serializer.save()
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_offering_students(request, offering_id):
@@ -216,7 +200,7 @@ def get_offering_students(request, offering_id):
 
 
 @api_view(['POST'])
-@permission_classes([IsAdminOrTeacher])
+@permission_classes([IsAuthenticated, require_permission('examinations.enter_marks')])
 def submit_final_marks(request, offering_id):
     try:
         offering = CourseOffering.objects.select_related('faculty').get(offering_id=offering_id)
@@ -224,17 +208,36 @@ def submit_final_marks(request, offering_id):
         return Response({'error': 'Course offering not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     if request.user.user_type == 'teacher':
-        if offering.faculty.user_id != request.user.user_id:
+        if not offering.faculty_id or offering.faculty.user_id != request.user.user_id:
             return Response({'error': 'You can only submit marks for your own courses.'}, status=status.HTTP_403_FORBIDDEN)
 
+    from examinations.models import Examination, Marks, CourseRegistration, OfferingMarksEditRequest
     from examinations.views import _compute_offering_final_grades
+
     grade_stats = _compute_offering_final_grades(offering)
+
+    regs = CourseRegistration.objects.filter(
+        offering=offering, status='registered',
+    ).select_related('student')
+    missing = []
+    exams = Examination.objects.filter(offering=offering)
+    for reg in regs:
+        for exam in exams:
+            if not Marks.objects.filter(exam=exam, student=reg.student).exists():
+                missing.append(f'{reg.student.registration_number} — {exam.exam_name}')
+    if missing:
+        return Response(
+            {
+                'error': 'Cannot submit final marks — missing entries for some students/exams.',
+                'missing': missing[:20],
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     offering.marks_locked = True
     offering.marks_unlock_until = None
     offering.save(update_fields=['marks_locked', 'marks_unlock_until'])
 
-    from examinations.models import OfferingMarksEditRequest
     OfferingMarksEditRequest.objects.filter(
         offering=offering, status='approved',
     ).update(status='rejected', admin_remarks='Closed — teacher re-submitted final marks.')

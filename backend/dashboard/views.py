@@ -212,7 +212,7 @@ def dashboard_stats(request):
 
         'challans_pending': Challan.objects.filter(
 
-            status__in=['pending', 'partial', 'overdue'],
+            status__in=['pending', 'overdue'],
 
         ).count(),
 

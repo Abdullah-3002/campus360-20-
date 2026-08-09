@@ -7,19 +7,23 @@ from __future__ import annotations
 import uuid
 from datetime import timedelta
 
+from django.db import transaction
 from django.utils import timezone
 
-from academics.models import ProgramCourse, Semester, CourseOffering
+from academics.models import ProgramCourse, Semester
+from academics.policy_utils import get_academic_policy
+from academics.prerequisite_utils import (
+    check_course_prerequisites,
+    get_unmet_direct_prerequisite_courses,
+)
 from enrollments.models import Enrollment, CourseRegistration, RepeatCourseRequest
 from examinations.models import FinalGrade
 from fees.models import FeeStructure, Challan
 from notifications.models import Notification, NotificationType
-from faculty.assignment_utils import pick_offering_for_student, resolve_offering_for_enrollment
-from academics.prerequisite_utils import check_course_prerequisites
+from faculty.assignment_utils import pick_offering_for_student
 
 
 def _can_enroll_in_course(student, course) -> tuple[bool, list]:
-    """Return (allowed, missing_prerequisites)."""
     ok, missing = check_course_prerequisites(student, course)
     return ok, missing
 
@@ -37,20 +41,168 @@ def _failed_course_ids(student, semester) -> set:
     )
 
 
-def enroll_student_for_semester(student, target_semester, performed_by=None) -> dict:
+def _all_failed_course_ids(student) -> set:
+    return set(
+        FinalGrade.objects.filter(student=student, status='fail').values_list('course_id', flat=True)
+    )
+
+
+def _registered_credit_hours(enrollment) -> int:
+    if not enrollment:
+        return 0
+    return sum(
+        r.course.credit_hours for r in CourseRegistration.objects.filter(
+            enrollment=enrollment, status='registered',
+        ).select_related('course')
+    )
+
+
+def get_student_semester_credit_summary(student, semester) -> dict:
+    """Current registered CH vs semester cap (for admin repeat review)."""
+    policy = get_academic_policy()
+    enrollment = Enrollment.objects.filter(student=student, semester=semester).first()
+    enrolled_ch = _registered_credit_hours(enrollment)
+    max_ch = policy.max_semester_credit_hours
+    return {
+        'enrolled_credit_hours': enrolled_ch,
+        'max_semester_credit_hours': max_ch,
+        'remaining_credit_hours': max(0, max_ch - enrolled_ch),
+    }
+
+
+def _can_add_course(enrollment, course, policy) -> bool:
+    return _registered_credit_hours(enrollment) + course.credit_hours <= policy.max_semester_credit_hours
+
+
+def _register_course(enrollment, student, course, offering, registration_type='regular') -> None:
+    if not _can_add_course(enrollment, course, get_academic_policy()):
+        raise ValueError(f'Credit cap exceeded — cannot register {course.course_code}.')
+    CourseRegistration.objects.create(
+        enrollment=enrollment,
+        course=course,
+        offering=offering,
+        student=student,
+        registration_type=registration_type,
+    )
+    offering.enrolled_count += 1
+    offering.save(update_fields=['enrolled_count'])
+
+
+def _curriculum_credit_hours(program, semester_number) -> int:
+    return sum(
+        pc.course.credit_hours for pc in ProgramCourse.objects.filter(
+            program=program, semester_number=semester_number,
+        ).select_related('course')
+    )
+
+
+def _enroll_curriculum_regular(
+    student, enrollment, course, target_semester, program, policy, warnings, enrolled, blocked,
+    *, curriculum_credit_total, notified_warnings,
+) -> bool:
     """
-    Enroll student in curriculum courses for their current_semester number.
-    Failed courses require admin-approved repeat requests (not auto-enrolled).
-    If semester fee is unpaid, promotion stands but course registration is blocked.
+    Phase 1: Register all current-semester curriculum courses as regular.
+    Soft prerequisite = warning only. Curriculum is never skipped when total curriculum CH fits cap.
+    """
+    if CourseRegistration.objects.filter(enrollment=enrollment, course=course).exists():
+        return False
+
+    allowed, missing = _can_enroll_in_course(student, course)
+
+    if not policy.soft_prerequisite_enrollment and not allowed:
+        _append_blocked(blocked, course.course_code, '; '.join(missing))
+        warnings.append(f'{course.course_code} deferred — prerequisites not met: {"; ".join(missing)}')
+        return False
+
+    if not _can_add_course(enrollment, course, policy):
+        if curriculum_credit_total <= policy.max_semester_credit_hours:
+            warnings.append(
+                f'{course.course_code} could not fit — repeats may be using cap. '
+                f'Curriculum total is {curriculum_credit_total} CH.'
+            )
+        _append_blocked(blocked, course.course_code, f'Semester credit limit ({policy.max_semester_credit_hours} CH) reached.')
+        warnings.append(f'{course.course_code} deferred — credit hour limit reached.')
+        return False
+
+    offering = pick_offering_for_student(course, program, target_semester, student, warnings)
+    if not offering:
+        return False
+
+    _register_course(enrollment, student, course, offering, registration_type='regular')
+    enrolled.append(course.course_code)
+
+    if not allowed and policy.soft_prerequisite_enrollment:
+        warnings.append(
+            f'{course.course_code} enrolled — complete prerequisite(s): {"; ".join(missing)}'
+        )
+        if course.course_code not in notified_warnings:
+            from notifications.system_notify import notify_user
+            notify_user(
+                student.user,
+                'Registration',
+                f'Prerequisite reminder — {course.course_code}',
+                f'You are enrolled in {course.course_code}. Please complete: {"; ".join(missing)}.',
+                priority='normal',
+            )
+            notified_warnings.add(course.course_code)
+    return True
+
+
+def _enroll_auto_prerequisite_repeats(
+    student, enrollment, program_courses, target_semester, program, policy,
+    warnings, enrolled, all_failed_ids,
+) -> None:
+    """Phase 2: Optional repeat of failed prerequisites — skipped first if cap is tight."""
+    seen_prereqs = set()
+    for pc in program_courses:
+        for prereq in get_unmet_direct_prerequisite_courses(student, pc.course):
+            if prereq.course_id in seen_prereqs:
+                continue
+            seen_prereqs.add(prereq.course_id)
+            if prereq.course_id not in all_failed_ids:
+                continue
+            if CourseRegistration.objects.filter(enrollment=enrollment, course=prereq).exists():
+                continue
+            if not policy.auto_enroll_failed_prerequisites:
+                continue
+            if not _can_add_course(enrollment, prereq, policy):
+                warnings.append(
+                    f'{prereq.course_code} (prerequisite repeat) skipped — '
+                    f'no credit hours left after curriculum ({policy.max_semester_credit_hours} CH cap).'
+                )
+                continue
+            offering = pick_offering_for_student(
+                prereq, program, target_semester, student, warnings,
+            )
+            if not offering:
+                continue
+            _register_course(
+                enrollment, student, prereq, offering, registration_type='prerequisite_repeat',
+            )
+            enrolled.append(f'{prereq.course_code} (prerequisite repeat)')
+            warnings.append(f'{prereq.course_code} auto-enrolled as prerequisite repeat.')
+
+
+def _append_blocked(blocked, course_code, reason):
+    if not any(b['course_code'] == course_code for b in blocked):
+        blocked.append({'course_code': course_code, 'reason': reason})
+
+
+def enroll_student_for_semester(student, target_semester, performed_by=None, curriculum_semester=None) -> dict:
+    """
+    Enroll student in curriculum courses for their current_semester number
+    (or curriculum_semester when promoting before persisting the bump).
     """
     from students.models import Student
 
     if isinstance(student, int):
         student = Student.objects.select_related('program').get(student_id=student)
 
-    sem_num = student.current_semester
+    sem_num = curriculum_semester if curriculum_semester is not None else student.current_semester
     program = student.program
     performed_by = performed_by or student.user
+    policy = get_academic_policy()
+    all_failed_ids = _all_failed_course_ids(student)
 
     enrollment, _ = Enrollment.objects.get_or_create(
         student=student,
@@ -70,163 +222,199 @@ def enroll_student_for_semester(student, target_semester, performed_by=None) -> 
     enrolled = []
     warnings = []
     blocked = []
+    notified_warnings = set()
 
-    program_courses = ProgramCourse.objects.filter(
+    program_courses = list(ProgramCourse.objects.filter(
         program=program, semester_number=sem_num,
-    ).select_related('course')
+    ).select_related('course'))
+    curriculum_ch = _curriculum_credit_hours(program, sem_num)
 
+    # Phase 1: all regular curriculum courses first (seeded sem load ≤ cap — no skipping)
     for pc in program_courses:
-        if CourseRegistration.objects.filter(enrollment=enrollment, course=pc.course).exists():
-            continue
-        allowed, missing = _can_enroll_in_course(student, pc.course)
-        if not allowed:
-            blocked.append({
-                'course_code': pc.course.course_code,
-                'reason': '; '.join(missing),
-            })
-            warnings.append(
-                f'{pc.course.course_code} blocked — prerequisites not met: {"; ".join(missing)}'
-            )
-            continue
-        offering = pick_offering_for_student(
-            pc.course, program, target_semester, student, warnings,
+        _enroll_curriculum_regular(
+            student, enrollment, pc.course, target_semester, program, policy,
+            warnings, enrolled, blocked,
+            curriculum_credit_total=curriculum_ch,
+            notified_warnings=notified_warnings,
         )
-        if not offering:
-            continue
-        CourseRegistration.objects.create(
-            enrollment=enrollment,
-            course=pc.course,
-            offering=offering,
-            student=student,
-        )
-        offering.enrolled_count += 1
-        offering.save(update_fields=['enrolled_count'])
-        enrolled.append(pc.course.course_code)
 
+    # Phase 2: failed prerequisite repeats only if cap still allows (repeat skipped, not curriculum)
+    _enroll_auto_prerequisite_repeats(
+        student, enrollment, program_courses, target_semester, program, policy,
+        warnings, enrolled, all_failed_ids,
+    )
+
+    # Phase 3: admin-approved repeats
     approved_repeats = RepeatCourseRequest.objects.filter(
-        student=student,
-        semester=target_semester,
-        status='approved',
+        student=student, semester=target_semester, status='approved',
     ).select_related('course')
     for repeat_req in approved_repeats:
         if CourseRegistration.objects.filter(enrollment=enrollment, course=repeat_req.course).exists():
             continue
         allowed, missing = _can_enroll_in_course(student, repeat_req.course)
         if not allowed:
-            blocked.append({
-                'course_code': repeat_req.course.course_code,
-                'reason': '; '.join(missing),
-            })
-            warnings.append(
-                f'Repeat {repeat_req.course.course_code} blocked — {"; ".join(missing)}'
-            )
+            _append_blocked(blocked, repeat_req.course.course_code, '; '.join(missing))
+            warnings.append(f'Repeat {repeat_req.course.course_code} blocked — {"; ".join(missing)}')
+            continue
+        if not _can_add_course(enrollment, repeat_req.course, policy):
+            warnings.append(f'Repeat {repeat_req.course.course_code} skipped — credit hour limit reached.')
             continue
         offering = pick_offering_for_student(
             repeat_req.course, program, target_semester, student, warnings,
         )
         if not offering:
             continue
-        CourseRegistration.objects.create(
-            enrollment=enrollment,
-            course=repeat_req.course,
-            offering=offering,
-            student=student,
+        _register_course(
+            enrollment, student, repeat_req.course, offering, registration_type='repeat',
         )
-        offering.enrolled_count += 1
-        offering.save(update_fields=['enrolled_count'])
         enrolled.append(f'{repeat_req.course.course_code} (repeat)')
 
-    enrollment.total_credit_hours_registered = sum(
-        r.course.credit_hours for r in CourseRegistration.objects.filter(
-            enrollment=enrollment, status='registered',
-        ).select_related('course')
-    )
+    enrollment.total_credit_hours_registered = _registered_credit_hours(enrollment)
     enrollment.save(update_fields=['total_credit_hours_registered'])
 
     _ensure_semester_challan(student, program, target_semester, sem_num, performed_by)
 
     notif_type, _ = NotificationType.objects.get_or_create(
-        type_name='Academic',
-        defaults={'description': 'Academic updates'},
+        type_name='Academic', defaults={'description': 'Academic updates'},
     )
     course_list = ', '.join(enrolled) if enrolled else 'pending course assignment'
+    deferred = ', '.join(b['course_code'] for b in blocked) if blocked else 'none'
     Notification.objects.create(
         notification_type=notif_type,
         recipient=student.user,
         title=f'Enrolled — {target_semester.semester_name}',
-        message=f'You have been enrolled for semester {sem_num}: {course_list}.',
+        message=f'Semester {sem_num} registration: {course_list}. Deferred courses: {deferred}.',
         priority='high',
     )
 
     return {'enrolled_courses': enrolled, 'warnings': warnings, 'blocked_courses': blocked}
 
 
-def promote_student_after_published_result(student, completed_semester, performed_by=None) -> dict:
-    """
-    After a semester result is published: advance semester counter and enroll
-    in the next term if the student passed or is on probation.
-    """
-    from examinations.results_pipeline import ensure_semester_result
-    from examinations.models import Result
+def get_missing_curriculum_registrations(student, curriculum_sem=None) -> list[str]:
+    """Curriculum courses not registered — used for promotion checks (ignores fee status)."""
+    from students.models import Student
 
-    result = Result.objects.filter(
-        student=student, semester=completed_semester, is_published=True,
+    if isinstance(student, int):
+        student = Student.objects.select_related('program').get(student_id=student)
+
+    sem_num = curriculum_sem if curriculum_sem is not None else student.current_semester
+    academic_semester = Semester.objects.filter(is_current=True).first()
+    if not academic_semester:
+        return []
+
+    enrollment = Enrollment.objects.filter(
+        student=student, semester=academic_semester,
     ).first()
-    if not result:
-        return {'promoted': False, 'reason': 'Result not published.'}
 
-    if result.status == 'fail':
-        return {'promoted': False, 'reason': 'Student failed semester; manual review required.'}
+    missing = []
+    for pc in ProgramCourse.objects.filter(
+        program=student.program, semester_number=sem_num,
+    ).select_related('course'):
+        if enrollment and CourseRegistration.objects.filter(
+            enrollment=enrollment, course=pc.course, status='registered',
+        ).exists():
+            continue
+        missing.append(pc.course.course_code)
+    return missing
 
-    next_sem_num = student.current_semester + 1
-    max_sem = ProgramCourse.objects.filter(program=student.program).order_by(
-        '-semester_number',
-    ).values_list('semester_number', flat=True).first()
 
-    if max_sem and next_sem_num > max_sem:
-        from students.degree_audit import run_degree_audit
-        audit = run_degree_audit(student)
-        if not audit['eligible']:
+def promote_student_after_published_result(student, completed_semester, performed_by=None) -> dict:
+    from examinations.models import Result
+    from students.models import Student
+
+    with transaction.atomic():
+        result = Result.objects.select_for_update().filter(
+            student=student, semester=completed_semester, is_published=True,
+        ).first()
+        if not result:
+            return {'promoted': False, 'reason': 'Result not published.'}
+
+        if result.status == 'fail':
+            return {'promoted': False, 'reason': 'Student failed semester; manual review required.'}
+
+        if result.promotion_applied:
+            return {'promoted': False, 'reason': 'Promotion already applied for this result.'}
+
+        student = Student.objects.select_for_update().select_related('program').get(
+            pk=student.pk,
+        )
+
+        policy = get_academic_policy()
+        if not policy.soft_prerequisite_enrollment:
+            missing = get_missing_curriculum_registrations(student)
+            if missing:
+                codes = ', '.join(missing)
+                return {
+                    'promoted': False,
+                    'reason': f'Curriculum courses not registered: {codes}.',
+                }
+
+        next_sem_num = student.current_semester + 1
+        max_sem = ProgramCourse.objects.filter(program=student.program).order_by(
+            '-semester_number',
+        ).values_list('semester_number', flat=True).first()
+
+        if max_sem and next_sem_num > max_sem:
+            from students.degree_audit import run_degree_audit
+            audit = run_degree_audit(student)
+            if not audit['eligible']:
+                return {
+                    'promoted': False,
+                    'reason': 'Degree audit incomplete — admin must confirm graduation.',
+                    'graduation_blocked': True,
+                    'audit': audit,
+                }
+            student.status = 'graduated'
+            student.graduation_date = timezone.now().date()
+            student.save(update_fields=['status', 'graduation_date'])
+            result.promotion_applied = True
+            result.save(update_fields=['promotion_applied'])
+            return {'promoted': False, 'reason': 'Program completed.', 'graduated': True}
+
+        next_semester = Semester.objects.filter(is_current=True).first()
+        if not next_semester:
+            student.current_semester = next_sem_num
+            student.save(update_fields=['current_semester'])
+            result.promotion_applied = True
+            result.save(update_fields=['promotion_applied'])
+            return {
+                'promoted': True,
+                'current_semester': next_sem_num,
+                'enrollment': None,
+                'reason': 'No current semester set for enrollment.',
+            }
+
+        enroll_stats = enroll_student_for_semester(
+            student, next_semester, performed_by, curriculum_semester=next_sem_num,
+        )
+        if enroll_stats.get('registration_blocked'):
             return {
                 'promoted': False,
-                'reason': 'Degree audit incomplete — admin must confirm graduation.',
-                'graduation_blocked': True,
-                'audit': audit,
+                'reason': 'Semester fee unpaid — promotion deferred until fee is paid.',
+                'registration_blocked': True,
+                'current_semester': student.current_semester,
+                **enroll_stats,
             }
-        student.status = 'graduated'
-        student.graduation_date = timezone.now().date()
-        student.save(update_fields=['status', 'graduation_date'])
-        return {'promoted': False, 'reason': 'Program completed.', 'graduated': True}
 
-    student.current_semester = next_sem_num
-    student.save(update_fields=['current_semester'])
-
-    next_semester = Semester.objects.filter(is_current=True).first()
-    if not next_semester:
+        student.current_semester = next_sem_num
+        student.save(update_fields=['current_semester'])
+        result.promotion_applied = True
+        result.save(update_fields=['promotion_applied'])
         return {
             'promoted': True,
             'current_semester': next_sem_num,
-            'enrollment': None,
-            'reason': 'No current semester set for enrollment.',
+            **enroll_stats,
         }
-
-    enroll_stats = enroll_student_for_semester(student, next_semester, performed_by)
-    return {
-        'promoted': True,
-        'current_semester': next_sem_num,
-        'registration_blocked': enroll_stats.get('registration_blocked', False),
-        **enroll_stats,
-    }
 
 
 def _ensure_semester_challan(student, program, semester, sem_num, performed_by):
     if Challan.objects.filter(student=student, semester=semester).exists():
-        return
+        return None
     fee_structure = FeeStructure.objects.filter(
         program=program, semester_number=sem_num, fee_type='semester_fee',
     ).order_by('-effective_from').first()
     amount = fee_structure.amount if fee_structure else (program.fee_per_semester or 75000)
-    Challan.objects.create(
+    challan = Challan.objects.create(
         challan_number=f"CH-{timezone.now().year}-{str(uuid.uuid4().int)[:6]}",
         student=student,
         semester=semester,
@@ -234,3 +422,15 @@ def _ensure_semester_challan(student, program, semester, sem_num, performed_by):
         total_amount=amount,
         generated_by=performed_by,
     )
+    from notifications.system_notify import notify_user
+    notify_user(
+        student.user,
+        'Finance',
+        'Semester fee challan issued',
+        (
+            f'Challan {challan.challan_number} for Rs {challan.total_amount:,.0f} is pending. '
+            'Pay at the Finance office to register your courses.'
+        ),
+        priority='high',
+    )
+    return challan

@@ -15,7 +15,6 @@ class FeeStructure(models.Model):
     fee_type        = models.CharField(max_length=50, choices=FEE_TYPE_CHOICES, default='semester_fee')
     amount          = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     effective_from  = models.DateField()
-    effective_to    = models.DateField(null=True, blank=True)
     created_at      = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -28,8 +27,9 @@ class FeeStructure(models.Model):
 
 class Challan(models.Model):
     STATUS_CHOICES = [
-        ('pending', 'Pending'), ('partial', 'Partial'),
-        ('paid', 'Paid'), ('overdue', 'Overdue'),
+        ('pending', 'Pending'),
+        ('paid', 'Paid'),
+        ('overdue', 'Overdue'),
     ]
 
     challan_id     = models.AutoField(primary_key=True)
@@ -51,33 +51,3 @@ class Challan(models.Model):
 
     class Meta:
         db_table = 'challan'
-
-
-class Payment(models.Model):
-    PAYMENT_METHOD_CHOICES = [
-        ('bank_challan', 'Bank Challan'),
-        ('cash', 'Cash'), 
-    ]
-
-    payment_id       = models.AutoField(primary_key=True)
-    challan          = models.ForeignKey(Challan, on_delete=models.RESTRICT, related_name='payments')
-    student          = models.ForeignKey('students.Student', on_delete=models.RESTRICT, related_name='payments')
-    amount           = models.DecimalField(max_digits=10, decimal_places=2)
-    payment_date     = models.DateField(auto_now_add=True)
-    payment_time     = models.TimeField()
-    payment_method   = models.CharField(max_length=20, choices=PAYMENT_METHOD_CHOICES)
-    bank_name        = models.CharField(max_length=100, blank=True)
-    transaction_id   = models.CharField(max_length=100, unique=True, null=True, blank=True)
-    receipt_number   = models.CharField(max_length=50, unique=True)
-    recorded_by      = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.RESTRICT, related_name='recorded_payments'
-    )
-    verified_by      = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
-        null=True, blank=True, related_name='verified_payments'
-    )
-    remarks          = models.TextField(blank=True)
-    created_at       = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        db_table = 'payment'

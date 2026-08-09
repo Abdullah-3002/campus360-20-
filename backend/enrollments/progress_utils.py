@@ -288,14 +288,20 @@ def get_student_academic_status(student):
         challan = Challan.objects.filter(student=student, semester=academic_semester).first()
         if challan and challan.status != 'paid':
             financial_status = challan.status.title()
+            registration_blocked = True
             has_regs = CourseRegistration.objects.filter(
                 student=student,
                 enrollment__semester=academic_semester,
                 status='registered',
             ).exists()
             if not has_regs:
-                registration_blocked = True
-                registration_block_reason = 'Outstanding Semester Fee — contact the Finance Office.'
+                registration_block_reason = (
+                    'Outstanding semester fee. Pay your challan to register courses.'
+                )
+            else:
+                registration_block_reason = (
+                    'Outstanding semester fee. Contact the Finance Office.'
+                )
 
     return {
         'current_semester': curriculum_sem,
@@ -385,14 +391,13 @@ def promote_curriculum_semester_batch(curriculum_semester, academic_semester, pe
             }
             if promo.get('graduated'):
                 summary['graduated'].append(entry)
+            elif promo.get('registration_blocked'):
+                summary['registration_blocked'].append({
+                    **entry,
+                    'reason': promo.get('reason', 'Fee unpaid — semester not advanced.'),
+                })
             elif promo.get('promoted'):
-                if promo.get('registration_blocked'):
-                    summary['registration_blocked'].append({
-                        **entry,
-                        'reason': 'Promoted — course registration blocked until fee is paid.',
-                    })
-                else:
-                    summary['promoted'].append(entry)
+                summary['promoted'].append(entry)
             else:
                 summary['held_back'].append({**entry, 'reason': promo.get('reason', 'Not promoted')})
         except Exception as exc:
