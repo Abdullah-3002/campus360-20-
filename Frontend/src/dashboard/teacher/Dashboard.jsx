@@ -64,10 +64,10 @@ const TeacherDashboard = () => {
 
     const navItems = useMemo(() => [
         { id: 'home', label: 'Dashboard', icon: <LayoutDashboardIcon />, always: true },
-        { id: 'sections', label: 'My Courses', icon: <BookIcon size={20} />, permission: 'academics.view_offering' },
+        { id: 'courses', label: 'My Courses', icon: <BookIcon size={20} />, permission: 'academics.view_offering' },
         { id: 'attendance', label: 'Attendance', icon: <ClipboardIcon size={20} />, permission: 'attendance.mark_attendance' },
         { id: 'examinations', label: 'Examinations', icon: <FileTextIcon />, permission: 'examinations.view_examination' },
-        { id: 'leaves', label: 'Leave Requests', icon: <ClipboardIcon size={20} />, always: true },
+        { id: 'leaves', label: 'Leave Requests', icon: <ClipboardIcon size={20} />, permission: 'attendance.mark_attendance' },
         { id: 'announcements', label: 'Announcements', icon: <BellIcon size={20} />, permissions: ['announcements.view_announcement', 'announcements.create_announcement'] },
         { id: 'notifications', label: 'Notifications', icon: <BellIcon size={20} />, permission: 'announcements.view_announcement' },
         { id: 'change-password', label: 'Change Password', icon: <ShieldIcon />, always: true },
@@ -103,7 +103,7 @@ const TeacherDashboard = () => {
             >
                 <Routes>
                     <Route index element={<TeacherDashboardHomePage onNavigate={onNavigate} />} />
-                    <Route path="sections" element={
+                    <Route path="courses" element={
                         <RequirePermission permission="academics.view_offering">
                             <TeacherSectionsPage />
                         </RequirePermission>
@@ -118,7 +118,11 @@ const TeacherDashboard = () => {
                             <TeacherExaminationsPage />
                         </RequirePermission>
                     } />
-                    <Route path="leaves" element={<TeacherLeavesPage />} />
+                    <Route path="leaves" element={
+                        <RequirePermission permission="attendance.mark_attendance">
+                            <TeacherLeavesPage />
+                        </RequirePermission>
+                    } />
                     <Route path="announcements" element={
                         <RequirePermission permissions={['announcements.view_announcement', 'announcements.create_announcement']}>
                             <TeacherAnnouncementsPage />

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { getMySections } from '../../services/sectionsService';
+import { getMyOfferings } from '../../services/offeringsService';
 import { getTeacherAcademicWarnings } from '../../services/enrollmentsService';
 import { listExaminations } from '../../services/examinationsService';
 import { listAttendance } from '../../services/attendanceService';
@@ -19,13 +19,13 @@ const TeacherDashboardHomePage = ({ onNavigate }) => {
             if (!token) return;
             setLoading(true);
             try {
-                const [sections, exams, att, notifs, warn] = await Promise.allSettled([
-                    getMySections(token), listExaminations(token), listAttendance(token), listNotifications(token),
+                const [offerings, exams, att, notifs, warn] = await Promise.allSettled([
+                    getMyOfferings(token), listExaminations(token), listAttendance(token), listNotifications(token),
                     getTeacherAcademicWarnings(token),
                 ]);
                 const count = (r) => r.status === 'fulfilled' ? normalizeList(r.value).length : 0;
                 setStats([
-                    { label: 'My Courses', value: count(sections).toString(), icon: <BookIcon size={20} />, color: '#3b82f6', bg: '#eff6ff' },
+                    { label: 'My Courses', value: count(offerings).toString(), icon: <BookIcon size={20} />, color: '#3b82f6', bg: '#eff6ff' },
                     { label: 'Examinations', value: count(exams).toString(), icon: <FileIcon />, color: '#10b981', bg: '#f0fdf4' },
                     { label: 'Attendance Records', value: count(att).toString(), icon: <ClipboardIcon size={20} />, color: '#f59e0b', bg: '#fffbeb' },
                     { label: 'Notifications', value: count(notifs).toString(), icon: <BellIcon size={20} />, color: '#4169E1', bg: '#eef2ff' },
@@ -44,7 +44,7 @@ const TeacherDashboardHomePage = ({ onNavigate }) => {
             <div className="welcome-banner fade-up">
                 <div className="welcome-text">
                     <h1>Welcome Back, <span className="highlight-text-welcome">{user?.username || 'Teacher'}</span> 👋</h1>
-                    <p>Manage your sections, mark attendance, enter exam marks, and stay updated with campus notifications.</p>
+                    <p>Manage your courses, mark attendance, enter exam marks, and stay updated with campus notifications.</p>
                 </div>
             </div>
             <div className="stats-grid">
@@ -79,7 +79,7 @@ const TeacherDashboardHomePage = ({ onNavigate }) => {
             <div className="home-section quick-links-section fade-up">
                 <div className="section-header"><div className="section-header-icon"><ArrowRightIcon /></div><h2 className="section-title">Quick Actions</h2></div>
                 <div className="quick-links-grid">
-                    <button className="quick-link-btn" onClick={() => onNavigate('sections')}><div className="quick-link-icon"><BookIcon size={20} /></div><span>My Courses</span></button>
+                    <button className="quick-link-btn" onClick={() => onNavigate('courses')}><div className="quick-link-icon"><BookIcon size={20} /></div><span>My Courses</span></button>
                     <button className="quick-link-btn" onClick={() => onNavigate('attendance')}><div className="quick-link-icon"><ClipboardIcon size={20} /></div><span>Mark Attendance</span></button>
                     <button className="quick-link-btn" onClick={() => onNavigate('examinations')}><div className="quick-link-icon"><FileIcon /></div><span>Examinations</span></button>
                 </div>

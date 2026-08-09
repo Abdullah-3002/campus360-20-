@@ -3,6 +3,8 @@ import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-
 import { useAuth } from '../../context/AuthContext';
 import { pageIdFromPath } from '../../routes/paths';
 import { useDashboardNavigate } from '../../routes/useDashboardNavigate';
+import RequirePermission from '../../routes/RequirePermission';
+import { useFilteredNavItems } from '../../routes/navPermissions';
 import DashboardLayout from '../shared/DashboardLayout';
 import {
     PageHeader, useToast, LoadingSpinner, useTableFilter,
@@ -10,7 +12,7 @@ import {
 } from '../shared/helpers';
 import { listDepartments, listPrograms, listSemesters } from '../../services/academicsService';
 import { normalizeList } from '../../services/api';
-import { getFinanceDashboard, markAdmissionPaid, markChallanPaid } from '../../services/financeService';
+import { getFinanceDashboard, listChallans, markAdmissionPaid, markChallanPaid } from '../../services/financeService';
 import { FileTextIcon, LayoutDashboardIcon, ShieldIcon } from '../Icons';
 import ChangePasswordPage from '../applicant/Pages/ChangePasswordPage';
 import FeeStructurePage from '../admin/Pages/FeeStructurePage';
@@ -231,6 +233,107 @@ const FinanceFeesContent = ({ tab }) => {
     );
 };
 
+const FinanceChallansPage = () => {
+    const { token } = useAuth();
+    const { showToast, Toast } = useToast();
+    const [loading, setLoading] = useState(true);
+    const [rows, setRows] = useState([]);
+    const [statusFilter, setStatusFilter] = useState('');
+
+    const load = useCallback(async () => {
+        if (!token) return;
+        setLoading(true);
+        try {
+            const q = statusFilter ? `?status=${statusFilter}` : '';
+            const res = await listChallans(token, q);
+            setRows(normalizeList(res));
+        } catch (e) {
+            console.error(e);
+            showToast('Failed to load challans', 'error');
+        } finally {
+            setLoading(false);
+        }
+    }, [token, statusFilter, showToast]);
+
+    useEffect(() => { load(); }, [load]);
+
+    const tableFilter = useTableFilter(rows, ['challan_number', 'student_reg', 'student_name', 'semester_name']);
+
+    const handleMarkPaid = async (challanId) => {
+        try {
+            const res = await markChallanPaid(challanId, true, token);
+            showToast(res.message);
+            load();
+        } catch (err) {
+            alert(err.response?.data?.error || 'Failed to update challan');
+        }
+    };
+
+    return (
+        <div className="page-container fade-in">
+            {Toast}
+            <PageHeader breadcrumb="FINANCE" title="Challan Register" />
+            <p style={{ color: 'var(--text-secondary)', marginBottom: 16, maxWidth: 720 }}>
+                View all generated semester fee challans and mark payments.
+            </p>
+            <div className="filter-bar" style={{ marginBottom: 16 }}>
+                <select className="field-input field-select" value={statusFilter}
+                    onChange={e => setStatusFilter(e.target.value)}>
+                    <option value="">All statuses</option>
+                    <option value="pending">Pending</option>
+                    <option value="paid">Paid</option>
+                    <option value="overdue">Overdue</option>
+                </select>
+            </div>
+            {loading ? <LoadingSpinner message="Loading challans..." /> : (
+                <div className="form-card">
+                    <TableSearchBar
+                        search={tableFilter.search}
+                        onSearchChange={(v) => { tableFilter.setSearch(v); tableFilter.setPage(1); }}
+                        placeholder="Search challan #, reg #, student..."
+                    />
+                    <div className="data-table-wrapper">
+                        <table className="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Sr#</th><th>Challan #</th><th>Reg #</th><th>Student</th>
+                                    <th>Term</th><th>Amount</th><th>Due</th><th>Status</th><th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {tableFilter.paginated.length === 0 ? (
+                                    <EmptyRow colSpan={9} icon={<FileTextIcon size={20} />} title="No challans found" />
+                                ) : tableFilter.paginated.map((row, i) => (
+                                    <tr key={row.challan_id}>
+                                        <td>{(tableFilter.page - 1) * tableFilter.pageSize + i + 1}</td>
+                                        <td>{row.challan_number}</td>
+                                        <td>{row.student_reg || '—'}</td>
+                                        <td>{row.student_name || '—'}</td>
+                                        <td>{row.semester_name || '—'}</td>
+                                        <td>Rs. {row.total_amount}</td>
+                                        <td>{row.due_date || '—'}</td>
+                                        <td><span className={getStatusBadgeClass(row.status)}>{row.status?.toUpperCase()}</span></td>
+                                        <td>
+                                            {row.status !== 'paid' ? (
+                                                <button type="button" className="btn-save small" onClick={() => handleMarkPaid(row.challan_id)}>Mark Paid</button>
+                                            ) : '—'}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                    {tableFilter.filtered.length > 0 && (
+                        <TablePagination page={tableFilter.page} totalPages={tableFilter.totalPages}
+                            total={tableFilter.filtered.length} pageSize={tableFilter.pageSize}
+                            onPageChange={tableFilter.setPage} />
+                    )}
+                </div>
+            )}
+        </div>
+    );
+};
+
 const FinanceDashboard = () => {
     const { logout, user } = useAuth();
     const navigate = useNavigate();
@@ -247,14 +350,17 @@ const FinanceDashboard = () => {
     const navItems = useMemo(() => [
         { id: 'admissions', label: 'Admission Fees', icon: <FileTextIcon size={20} />, always: true },
         { id: 'enrolled', label: 'Semester Fees', icon: <LayoutDashboardIcon size={20} />, always: true },
-        { id: 'fee-structures', label: 'Fee Structures', icon: <FileTextIcon size={20} />, always: true },
+        { id: 'challans', label: 'Challan Register', icon: <FileTextIcon size={20} />, always: true },
+        { id: 'fee-structures', label: 'Fee Structures', icon: <FileTextIcon size={20} />, permission: 'fees.manage_fees' },
         { id: 'change-password', label: 'Change Password', icon: <ShieldIcon size={20} />, always: true },
     ], []);
+
+    const filteredNavItems = useFilteredNavItems(navItems);
 
     return (
         <DashboardLayout
             roleLabel="Finance Officer"
-            navItems={navItems}
+            navItems={filteredNavItems}
             currentPage={currentPage}
             onNavigate={onNavigate}
             onLogout={handleLogout}
@@ -262,9 +368,26 @@ const FinanceDashboard = () => {
         >
             <Routes>
                 <Route index element={<Navigate to={`${FINANCE_BASE}/admissions`} replace />} />
-                <Route path="admissions" element={<FinanceFeesContent tab="admissions" />} />
-                <Route path="enrolled" element={<FinanceFeesContent tab="enrolled" />} />
-                <Route path="fee-structures" element={<FeeStructurePage />} />
+                <Route path="admissions" element={
+                    <RequirePermission permission="fees.view_fees">
+                        <FinanceFeesContent tab="admissions" />
+                    </RequirePermission>
+                } />
+                <Route path="enrolled" element={
+                    <RequirePermission permission="fees.view_fees">
+                        <FinanceFeesContent tab="enrolled" />
+                    </RequirePermission>
+                } />
+                <Route path="challans" element={
+                    <RequirePermission permission="fees.view_fees">
+                        <FinanceChallansPage />
+                    </RequirePermission>
+                } />
+                <Route path="fee-structures" element={
+                    <RequirePermission permission="fees.manage_fees">
+                        <FeeStructurePage />
+                    </RequirePermission>
+                } />
                 <Route path="change-password" element={<ChangePasswordPage />} />
                 <Route path="*" element={<Navigate to={`${FINANCE_BASE}/admissions`} replace />} />
             </Routes>

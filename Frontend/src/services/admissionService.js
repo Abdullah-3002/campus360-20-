@@ -202,24 +202,6 @@ export const adminDownloadDocument = async (applicationId, docId, token) => {
   return response;
 };
 
-export const adminVerifyDocument = async (applicationId, docId, token) => {
-  const response = await axios.post(
-    `${ADMISSIONS_URL}/admin/applications/${applicationId}/documents/${docId}/verify/`,
-    {},
-    getAuthHeader(token),
-  );
-  return response.data;
-};
-
-export const adminReviewChallan = async (applicationId, action, remarks, token) => {
-  const response = await axios.post(
-    `${ADMISSIONS_URL}/admin/applications/${applicationId}/challan-review/`,
-    { action, remarks },
-    getAuthHeader(token),
-  );
-  return response.data;
-};
-
 export const adminDeleteApplication = async (applicationId, token) => {
   const response = await axios.delete(
     `${ADMISSIONS_URL}/admin/applications/${applicationId}/delete/`,
@@ -229,7 +211,7 @@ export const adminDeleteApplication = async (applicationId, token) => {
 };
 
 export const isApplicationLocked = (applications) => {
-  const lockedStatuses = ['pending', 'challan_pending', 'under_review', 'documents_pending', 'approved', 'rejected', 'waitlist', 'registered'];
+  const lockedStatuses = ['pending', 'challan_pending', 'under_review', 'documents_pending', 'approved', 'rejected', 'registered'];
   const apps = Array.isArray(applications) ? applications : [];
   return apps.some(app => lockedStatuses.includes(app.status));
 };

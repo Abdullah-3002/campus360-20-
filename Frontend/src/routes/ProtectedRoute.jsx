@@ -12,12 +12,14 @@ export default function ProtectedRoute({ children, allowedRoles }) {
     }
 
     if (!user) {
-        return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+        const from = location.pathname + location.search;
+        return <Navigate to="/login" state={{ from }} replace />;
     }
 
     if (!user.user_type) {
         logout();
-        return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+        const from = location.pathname + location.search;
+        return <Navigate to="/login" state={{ from }} replace />;
     }
 
     if (allowedRoles?.length && !allowedRoles.includes(user.user_type)) {

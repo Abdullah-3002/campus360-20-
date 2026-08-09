@@ -205,7 +205,6 @@ const AdmissionFormPage = ({ onCancel, onSubmitted, editApplicationId = null, ha
             
             if (user?.user_id) clearFormDraft(user.user_id, 'application');
             setShowSuccessModal(true);
-            console.log('Application saved:', result.application_number);
             
             setTimeout(() => {
                 setShowSuccessModal(false);

@@ -1292,6 +1292,58 @@ a {
     text-align: center;
 }
 
+/* Auth success / info banners (forgot password, reset confirmation) */
+.auth-success-message {
+    background: rgba(5, 150, 105, 0.1);
+    border: 1px solid rgba(5, 150, 105, 0.28);
+    border-radius: var(--radius-md);
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    color: var(--accent-success);
+    font-size: 0.85rem;
+    text-align: center;
+}
+
+.auth-reset-link-panel {
+    margin-bottom: 16px;
+    padding: 14px 16px;
+    background: var(--surface-accent-subtle);
+    border: 1px solid var(--accent-ring);
+    border-radius: var(--radius-md);
+    border-left: 4px solid var(--accent-primary);
+}
+
+.auth-reset-link-panel p {
+    margin: 0 0 8px;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+.auth-reset-link-panel p:last-of-type {
+    margin-bottom: 10px;
+}
+
+.auth-reset-link-url {
+    display: block;
+    word-break: break-all;
+    font-size: 0.8rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: var(--accent-primary);
+    background: var(--bg-card);
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+    margin-bottom: 12px;
+    text-decoration: none;
+    transition: var(--transition-fast);
+}
+
+.auth-reset-link-url:hover {
+    border-color: var(--accent-primary);
+    background: var(--surface-accent);
+    color: var(--accent-primary-dark);
+}
+
 /* Link Button */
 .link-btn {
     background: none;

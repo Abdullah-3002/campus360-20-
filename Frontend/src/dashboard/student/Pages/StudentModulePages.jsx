@@ -6,7 +6,7 @@ import { myAttendanceSummary, submitLeave, myLeaves, deleteLeave } from '../../.
 import { myChallans, downloadMyChallan } from '../../../services/feesService';
 import { getMyStudentProfile, updateMyStudentProfile } from '../../../services/studentsService';
 import { myComplaints, submitComplaint, listCategories, deleteComplaint, getComplaint, submitFeedback, getComplaintThread } from '../../../services/complaintsService';
-import { listNotifications, markNotificationRead, listAnnouncements } from '../../../services/notificationsService';
+import { listNotifications, markNotificationRead, markAllNotificationsRead, listAnnouncements } from '../../../services/notificationsService';
 import { normalizeList } from '../../../services/api';
 import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass } from '../../shared/helpers';
 import ModalPortal from '../../shared/ModalPortal';
@@ -24,7 +24,7 @@ export const MyEnrollmentsPage = () => {
     const load = () => {
         if (!token) return;
         myEnrollments(token).then(d => {
-            const enrollments = normalizeList(d);
+            const enrollments = Array.isArray(d) ? normalizeList(d) : normalizeList(d.enrollments || []);
             const flat = enrollments.flatMap(e =>
                 (e.course_registrations || []).map(r => ({
                     ...r,
@@ -72,13 +72,20 @@ export const MyEnrollmentsPage = () => {
                 <div className="form-card" style={{ marginBottom: 16 }}>
                     <h3 className="section-title">Repeat Failed Courses</h3>
                     <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
-                        Select failed courses to request (max {failedData.max_repeat_credit_hours || 21} CH). Pending requests are not shown in enrollments until approved.
+                        Only failed courses from last semester. Enrolled: {failedData.enrolled_credit_hours ?? 0} / {failedData.max_semester_credit_hours ?? 21} CH.
+                        Requests that would exceed the cap cannot be submitted.
                     </p>
                     {failedData.failed_courses?.map(c => (
-                        <label key={c.course_id} style={{ display: 'block', marginBottom: 8 }}>
+                        <label key={c.course_id} style={{ display: 'block', marginBottom: 8, opacity: c.can_request === false ? 0.6 : 1 }}>
                             <input type="checkbox" checked={selectedRepeats.includes(c.course_id)}
-                                onChange={() => toggleRepeat(c.course_id)} />{' '}
+                                disabled={c.can_request === false}
+                                onChange={() => c.can_request !== false && toggleRepeat(c.course_id)} />{' '}
                             {c.course_code} — {c.course_name} ({c.credit_hours} CH)
+                            {c.can_request === false && (
+                                <span style={{ color: '#ef4444', display: 'block', fontSize: '0.85rem', marginLeft: 24 }}>
+                                    {c.block_reason}
+                                </span>
+                            )}
                         </label>
                     ))}
                     {failedData.pending_requests?.length > 0 && (
@@ -96,10 +103,10 @@ export const MyEnrollmentsPage = () => {
                 <div className="table-toolbar"><div className="table-search search-bar" style={{ maxWidth: 360 }}><input className="search-input" placeholder="Search..." value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} /></div></div>
                 <div className="data-table-wrapper">
                     <table className="data-table">
-                        <thead><tr><th>Sr#</th><th>Course</th><th>Title</th><th>Teacher</th><th>Semester</th><th>Status</th></tr></thead>
+                        <thead><tr><th>Sr#</th><th>Course</th><th>Title</th><th>Type</th><th>Teacher</th><th>Semester</th><th>Status</th></tr></thead>
                         <tbody>
-                            {paginated.length === 0 ? <EmptyRow colSpan={6} icon={<BookIcon size={20} />} title="No enrollments" /> : paginated.map((item, i) => (
-                                <tr key={item.registration_id || i}><td>{(page-1)*pageSize+i+1}</td><td>{item.course_code || '—'}</td><td>{item.course_name || '—'}</td><td>{item.faculty_name || '—'}</td><td>{item.semester_name || '—'}</td><td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || 'ENROLLED'}</span></td></tr>
+                            {paginated.length === 0 ? <EmptyRow colSpan={7} icon={<BookIcon size={20} />} title="No enrollments" /> : paginated.map((item, i) => (
+                                <tr key={item.registration_id || i}><td>{(page-1)*pageSize+i+1}</td><td>{item.course_code || '—'}</td><td>{item.course_name || '—'}</td><td>{item.registration_type_display || item.registration_type || 'Regular'}</td><td>{item.faculty_name || '—'}</td><td>{item.semester_name || '—'}</td><td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || 'ENROLLED'}</span></td></tr>
                             ))}
                         </tbody>
                     </table>
@@ -509,7 +516,7 @@ export const MyComplaintsPage = () => {
                                     <td>{(page-1)*pageSize+i+1}</td><td>{item.subject}</td><td>{item.category_name || '—'}</td><td>{formatDate(item.created_at || item.submitted_at)}</td>
                                     <td><span className={getStatusBadgeClass(item.status)}>{item.status === 'in_progress' ? 'UNDER REVIEW' : item.status?.toUpperCase() || 'OPEN'}</span></td>
                                     <td onClick={e => e.stopPropagation()}>
-                                        {item.status !== 'resolved' && (
+                                        {!['resolved', 'rejected', 'closed'].includes(item.status) && (
                                             <button className="action-btn danger" onClick={() => handleDelete(item.complaint_id)}><TrashIcon /></button>
                                         )}
                                     </td>
@@ -615,10 +622,17 @@ export const MyNotificationsPage = () => {
             load();
         }
     };
+    const handleMarkAllRead = async () => {
+        await markAllNotificationsRead(token).catch(() => {});
+        load();
+    };
     if (loading) return <LoadingSpinner />;
     return (
         <div className="page-container fade-in">
             <PageHeader breadcrumb="DASHBOARD > NOTIFICATIONS" title="My Notifications" />
+            <div style={{ marginBottom: 12 }}>
+                <button type="button" className="btn-secondary small" onClick={handleMarkAllRead}>Mark all as read</button>
+            </div>
             <div className="form-card">
                 <div className="data-table-wrapper">
                     <table className="data-table">

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../../context/AuthContext';
-import { listAnnouncements, sendNotification } from '../../../services/notificationsService';
+import { listAnnouncements, createAnnouncement } from '../../../services/notificationsService';
 import { normalizeList } from '../../../services/api';
 import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate } from '../../shared/helpers';
 import ModalPortal from '../../shared/ModalPortal';
@@ -33,10 +33,9 @@ const NotificationsListingPage = () => {
         }
         setSubmitting(true);
         try {
-            await sendNotification({
+            await createAnnouncement({
                 title: formData.title.trim(),
-                message: formData.message.trim(),
-                recipient_type: 'all',
+                content: formData.message.trim(),
                 target_audience: formData.target_audience,
                 announcement_type: 'general',
             }, token);
@@ -59,7 +58,7 @@ const NotificationsListingPage = () => {
             {Toast}
             <PageHeader breadcrumb="DASHBOARD > NOTIFICATIONS" title="Announcements & Notifications" />
             <p style={{ color: 'var(--text-secondary)', marginBottom: '16px' }}>
-                Publish campus-wide or role-specific announcements. Students and teachers see these on their dashboards.
+                Publish campus announcements. In-app notifications are sent automatically by the system; this page is for announcements only.
             </p>
             <div className="form-card">
                 <div className="table-toolbar">

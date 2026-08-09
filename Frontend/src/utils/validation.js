@@ -270,36 +270,72 @@ export const getDocumentUploadError = (file, documentType) => {
 // ============================================
 // PROFILE COMPLETION CHECK
 // ============================================
+const profileField = (profile, camel, snake) => profile?.[camel] ?? profile?.[snake];
+
 export const isPersonalDetailsComplete = (profile) => {
-    return profile &&
-           isValidName(profile.firstName) &&
-           isValidName(profile.lastName) &&
-           isValidName(profile.fatherName) &&
-           isValidCNIC(profile.cnic) &&
-           profile.gender && profile.gender.trim() !== '' &&
-           isValidPhone(profile.cellPhone);
+    if (!profile) return false;
+    const firstName = profileField(profile, 'firstName', 'first_name');
+    const lastName = profileField(profile, 'lastName', 'last_name');
+    const fatherName = profileField(profile, 'fatherName', 'father_name');
+    const cnic = profile.cnic;
+    const gender = profile.gender;
+    const cellPhone = profileField(profile, 'cellPhone', 'phone');
+    return Boolean(
+        firstName && isValidName(String(firstName)) &&
+        lastName && isValidName(String(lastName)) &&
+        fatherName && isValidName(String(fatherName)) &&
+        cnic && isValidCNIC(String(cnic)) &&
+        gender && String(gender).trim() !== '' &&
+        cellPhone && isValidPhone(String(cellPhone)),
+    );
 };
 
 export const isResidenceDetailsComplete = (profile) => {
+    if (!profile) return false;
     const residence = profile.residence || {};
-    return residence.perm_country && residence.perm_country.trim() !== '' &&
-           residence.perm_state && residence.perm_state.trim() !== '' &&
-           residence.perm_city && residence.perm_city.trim() !== '' &&
-           residence.perm_address && residence.perm_address.trim() !== '';
+    const perm_country = residence.perm_country ?? profile.perm_country;
+    const perm_state = residence.perm_state ?? profile.perm_state;
+    const perm_city = residence.perm_city ?? profile.perm_city;
+    const perm_address = residence.perm_address ?? profile.perm_address;
+    return Boolean(
+        perm_country && String(perm_country).trim() !== '' &&
+        perm_state && String(perm_state).trim() !== '' &&
+        perm_city && String(perm_city).trim() !== '' &&
+        perm_address && String(perm_address).trim() !== '',
+    );
 };
 
 export const isEmergencyContactComplete = (profile) => {
+    if (!profile) return false;
     const emergency = profile.emergency || {};
-    return emergency.name && emergency.name.trim() !== '' &&
-           emergency.relation && emergency.relation.trim() !== '' &&
-           isValidPhone(emergency.phone);
+    const name = emergency.name ?? profile.emergency_name;
+    const relation = emergency.relation ?? profile.emergency_relation;
+    const phone = emergency.phone ?? profile.emergency_phone;
+    return Boolean(
+        name && String(name).trim() !== '' &&
+        relation && String(relation).trim() !== '' &&
+        phone && isValidPhone(String(phone)),
+    );
 };
 
 export const isGuardianDetailsComplete = (profile) => {
+    if (!profile) return false;
     const guardian = profile.guardian || {};
-    return guardian.name && guardian.name.trim() !== '' &&
-           isValidCNIC(guardian.cnic) &&
-           guardian.relation && guardian.relation.trim() !== '';
+    const name = guardian.name ?? profile.guardian_name;
+    const cnic = guardian.cnic ?? profile.guardian_cnic;
+    const relation = guardian.relation ?? profile.guardian_relation;
+    return Boolean(
+        name && String(name).trim() !== '' &&
+        cnic && isValidCNIC(String(cnic)) &&
+        relation && String(relation).trim() !== '',
+    );
+};
+
+export const arePersonalDocumentsComplete = (documents) => {
+    const requiredDocuments = ['cnic_front', 'cnic_back', 'domicile', 'photograph'];
+    const docsArray = Array.isArray(documents) ? documents : (documents?.results || []);
+    const uploadedTypes = docsArray.map((doc) => doc.document_type);
+    return requiredDocuments.every((type) => uploadedTypes.includes(type));
 };
 
 export const isProfileComplete = (profile) => {

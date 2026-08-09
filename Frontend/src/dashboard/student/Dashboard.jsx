@@ -188,17 +188,32 @@ const StudentDashboard = () => {
     return (
         <DashboardLayout
             roleLabel={isGraduated ? 'Alumni' : 'Student'}
-            navItems={profileIncomplete ? [{ id: 'home', label: 'Complete Profile', icon: <UserIcon /> }] : filteredNavItems}
-            currentPage={profileIncomplete ? 'home' : currentPage}
-            onNavigate={profileIncomplete ? () => navigate(STUDENT_BASE) : onNavigate}
+            navItems={filteredNavItems}
+            currentPage={currentPage}
+            onNavigate={onNavigate}
             sidebarSubLabel={registrationNumber}
             onLogout={handleLogout}
         >
-            {profileIncomplete ? (
-                <>
-                    {currentPage !== 'home' && <Navigate to={STUDENT_BASE} replace />}
-                    {profileFormEl}
-                </>
+            {profileIncomplete && (
+                <div style={{
+                    margin: '0 0 16px', padding: '12px 16px', borderRadius: 8,
+                    background: '#fef3c7', border: '1px solid #fcd34d', color: '#92400e',
+                }}>
+                    Complete your student profile to unlock full dashboard features.
+                    {currentPage !== 'home' && (
+                        <button
+                            type="button"
+                            className="btn-save"
+                            style={{ marginLeft: 12, padding: '4px 12px', fontSize: '0.85rem' }}
+                            onClick={() => navigate(STUDENT_BASE)}
+                        >
+                            Complete now
+                        </button>
+                    )}
+                </div>
+            )}
+            {profileIncomplete && currentPage === 'home' ? (
+                profileFormEl
             ) : (
                 <Routes>
                     <Route index element={<StudentDashboardHomePage onNavigate={onNavigate} isGraduated={isGraduated} />} />

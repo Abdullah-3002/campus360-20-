@@ -13,7 +13,6 @@ export const updateComplaint = (id, data, token) => apiPut(`${BASE}/${id}/`, dat
 export const deleteComplaint = (id, token) => apiDelete(`${BASE}/${id}/`, token);
 export const adminUpdateComplaintStatus = (id, data, token) => apiPost(`${BASE}/${id}/admin-status/`, data, token);
 export const listActiveComplaints = (token) => apiGet(`${BASE}/?active=true`, token);
-export const assignComplaint = (id, data, token) => apiPost(`${BASE}/${id}/assign/`, data, token);
 export const getComplaintThread = (id, token) => apiGet(`${BASE}/${id}/thread/`, token);
 export const postComplaintMessage = (id, data, token) => apiPost(`${BASE}/${id}/thread/`, data, token);
 export const submitFeedback = (id, data, token) => apiPost(`${BASE}/${id}/feedback/submit/`, data, token);

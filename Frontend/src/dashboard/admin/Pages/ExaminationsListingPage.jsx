@@ -25,7 +25,7 @@ const ExaminationsListingPage = () => {
     const [loading, setLoading] = useState(true);
     const [reviewModal, setReviewModal] = useState(null);
     const [reviewModalType, setReviewModalType] = useState('student');
-    const [reviewForm, setReviewForm] = useState({ action: 'approve', review_notes: '', hours: 48 });
+    const [reviewForm, setReviewForm] = useState({ action: 'approve', review_notes: '', hours: '', minutes: 120 });
     const [semesters, setSemesters] = useState([]);
     const [genSemesterId, setGenSemesterId] = useState('');
     const [submitting, setSubmitting] = useState(false);
@@ -151,28 +151,39 @@ const ExaminationsListingPage = () => {
         catch (e) { alert('Failed to approve result'); }
     };
 
+    const buildReviewDuration = () => {
+        const payload = {};
+        if (reviewForm.hours !== '') payload.hours = parseInt(reviewForm.hours, 10);
+        if (reviewForm.minutes !== '') payload.minutes = parseInt(reviewForm.minutes, 10);
+        return payload;
+    };
+
     const handleReviewRequest = async () => {
         if (!reviewModal) return;
         setSubmitting(true);
         try {
+            const duration = buildReviewDuration();
             if (reviewModalType === 'offering') {
                 await reviewOfferingMarksEdit(
                     reviewModal.request_id,
-                    reviewForm.action,
+                    {
+                        action: reviewForm.action,
+                        remarks: reviewForm.review_notes,
+                        ...duration,
+                    },
                     token,
-                    reviewForm.review_notes,
                 );
             } else {
                 await reviewMarksEditRequest(reviewModal.permission_id, {
                     action: reviewForm.action,
                     review_notes: reviewForm.review_notes,
-                    hours: parseInt(reviewForm.hours, 10) || 48,
+                    ...duration,
                 }, token);
             }
             showToast(`Request ${reviewForm.action === 'approve' ? 'approved' : 'rejected'}`);
             setReviewModal(null);
             setReviewModalType('student');
-            setReviewForm({ action: 'approve', review_notes: '', hours: 48 });
+            setReviewForm({ action: 'approve', review_notes: '', hours: '', minutes: 120 });
             load();
         } catch (e) {
             alert(e.response?.data?.error || 'Failed to review request');
@@ -252,7 +263,11 @@ const ExaminationsListingPage = () => {
                                         <td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || 'PENDING'}</span></td>
                                         <td>
                                             <div style={{ display: 'flex', gap: 8 }}>
-                                                <button className="action-btn view-btn" onClick={() => handlePublish(item.result_id)}>Publish</button>
+                                                {item.is_published ? (
+                                                    <span className={getStatusBadgeClass('published')}>PUBLISHED</span>
+                                                ) : (
+                                                    <button className="action-btn view-btn" onClick={() => handlePublish(item.result_id)}>Publish</button>
+                                                )}
                                                 <button className="action-btn" onClick={() => handleApprove(item.result_id)}>Approve</button>
                                             </div>
                                         </td>
@@ -280,7 +295,7 @@ const ExaminationsListingPage = () => {
                                                 <button className="action-btn view-btn" onClick={() => {
                                                     setReviewModalType('offering');
                                                     setReviewModal(item);
-                                                    setReviewForm({ action: 'approve', review_notes: '', hours: 48 });
+                                                    setReviewForm({ action: 'approve', review_notes: '', hours: '', minutes: 120 });
                                                 }}>Review</button>
                                             )}
                                         </td>
@@ -308,7 +323,7 @@ const ExaminationsListingPage = () => {
                                             <button className="action-btn view-btn" onClick={() => {
                                                 setReviewModalType('student');
                                                 setReviewModal(item);
-                                                setReviewForm({ action: 'approve', review_notes: '', hours: 48 });
+                                                setReviewForm({ action: 'approve', review_notes: '', hours: '', minutes: 120 });
                                             }}>Review</button>
                                         </td>
                                     </tr>
@@ -376,10 +391,20 @@ const ExaminationsListingPage = () => {
                                     <option value="reject">Reject</option>
                                 </select>
                             </div>
-                            {reviewForm.action === 'approve' && reviewModalType === 'student' && (
-                                <div className="field-group">
-                                    <label className="field-label">Unlock Hours</label>
-                                    <input type="number" className="field-input" value={reviewForm.hours} onChange={e => setReviewForm({ ...reviewForm, hours: e.target.value })} />
+                            {reviewForm.action === 'approve' && (
+                                <div className="two-column-grid">
+                                    <div className="field-group">
+                                        <label className="field-label">Hours (optional)</label>
+                                        <input type="number" className="field-input" min={0}
+                                            value={reviewForm.hours}
+                                            onChange={e => setReviewForm({ ...reviewForm, hours: e.target.value })} />
+                                    </div>
+                                    <div className="field-group">
+                                        <label className="field-label">Minutes (optional)</label>
+                                        <input type="number" className="field-input" min={0} max={59}
+                                            value={reviewForm.minutes}
+                                            onChange={e => setReviewForm({ ...reviewForm, minutes: e.target.value })} />
+                                    </div>
                                 </div>
                             )}
                             <div className="field-group">

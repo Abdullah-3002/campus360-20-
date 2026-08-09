@@ -1,14 +1,7 @@
-// src/pages/ForgotPasswordPage.jsx
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { requestPasswordReset } from '../services/authService';
-
-const MailIcon = () => (
-    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path>
-        <polyline points="22,6 12,13 2,6"></polyline>
-    </svg>
-);
+import { MailIcon } from '../Icons';
 
 const ForgotPasswordPage = () => {
     const navigate = useNavigate();
@@ -16,6 +9,8 @@ const ForgotPasswordPage = () => {
     const [loading, setLoading] = useState(false);
     const [message, setMessage] = useState('');
     const [error, setError] = useState('');
+    const [devResetLink, setDevResetLink] = useState('');
+    const [devToken, setDevToken] = useState('');
 
     const handleReset = async (e) => {
         e.preventDefault();
@@ -26,21 +21,31 @@ const ForgotPasswordPage = () => {
         setLoading(true);
         setError('');
         setMessage('');
+        setDevResetLink('');
+        setDevToken('');
         try {
             const data = await requestPasswordReset(email);
             setMessage(data.message || 'If an account exists for this email, a reset link has been sent.');
             if (data.reset_link) {
-                setMessage(
-                    <>
-                        {data.message || 'Reset link generated.'}{' '}
-                        <a href={data.reset_link}>Open reset page</a>
-                    </>
-                );
+                setDevResetLink(data.reset_link);
+            }
+            if (data.reset_token) {
+                setDevToken(data.reset_token);
             }
         } catch (err) {
             setError(err.response?.data?.email?.[0] || err.response?.data?.error || 'Unable to process request.');
         } finally {
             setLoading(false);
+        }
+    };
+
+    const openResetPage = () => {
+        if (devToken) {
+            navigate(`/reset-password?token=${encodeURIComponent(devToken)}`);
+            return;
+        }
+        if (devResetLink) {
+            window.location.href = devResetLink;
         }
     };
 
@@ -57,11 +62,13 @@ const ForgotPasswordPage = () => {
                     <div className="auth-card" style={{ margin: '0 auto', width: '100%', maxWidth: '400px' }}>
                         <div className="orbit-branding">Campus 360</div>
                         <h2 style={{ marginTop: '20px' }}>Reset Your Password</h2>
-                        <p className="subtitle">Enter your email and we'll send you a link to reset your password.</p>
+                        <p className="subtitle">
+                            Enter your email. In development, a reset link appears below (email is sent once SMTP is configured).
+                        </p>
 
                         <form onSubmit={handleReset}>
                             <div className="form-group" style={{ marginBottom: '25px' }}>
-                                <label style={{ fontSize: '0.9rem', color: 'var(--dark-gray)', marginBottom: '5px', display: 'block' }}>Email Address</label>
+                                <label>Email Address <span className="required">*</span></label>
                                 <div className="input-wrapper">
                                     <div className="input-icon"><MailIcon /></div>
                                     <input
@@ -71,12 +78,31 @@ const ForgotPasswordPage = () => {
                                         required
                                         value={email}
                                         onChange={(e) => setEmail(e.target.value)}
+                                        disabled={loading}
                                     />
                                 </div>
                             </div>
 
-                            {error && <p style={{ color: '#ef4444', marginBottom: '12px', fontSize: '0.9rem' }}>{error}</p>}
-                            {message && <div style={{ color: '#16a34a', marginBottom: '12px', fontSize: '0.9rem' }}>{message}</div>}
+                            {error && <div className="api-error-message">{error}</div>}
+                            {message && <div className="auth-success-message">{message}</div>}
+
+                            {(devResetLink || devToken) && (
+                                <div className="auth-reset-link-panel">
+                                    <p>Development reset link (configure SMTP in production):</p>
+                                    {devResetLink && (
+                                        <a
+                                            href={devResetLink}
+                                            className="auth-reset-link-url"
+                                            onClick={(e) => { e.preventDefault(); openResetPage(); }}
+                                        >
+                                            {devResetLink}
+                                        </a>
+                                    )}
+                                    <button type="button" className="login-btn-full" onClick={openResetPage}>
+                                        Open reset page
+                                    </button>
+                                </div>
+                            )}
 
                             <button type="submit" className="login-btn-full" disabled={loading}>
                                 {loading ? 'Sending...' : 'SEND RESET LINK'}
@@ -84,10 +110,13 @@ const ForgotPasswordPage = () => {
                         </form>
 
                         <div className="register-link">
-                            Don't have an account? <a href="#" onClick={(e) => { e.preventDefault(); navigate('/signup'); }}>Register Now</a>
+                            Don&apos;t have an account?{' '}
+                            <button type="button" className="link-btn" onClick={() => navigate('/signup')}>
+                                Register Now
+                            </button>
                         </div>
 
-                        <button onClick={() => navigate('/login')} style={{ width: '100%', background: 'transparent', border: 'none', color: '#9ca3af', marginTop: '20px', cursor: 'pointer', fontSize: '0.9rem' }}>
+                        <button type="button" className="back-home-btn" onClick={() => navigate('/login')}>
                             ← Back to Login
                         </button>
                     </div>

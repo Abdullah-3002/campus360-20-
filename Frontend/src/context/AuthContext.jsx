@@ -1,5 +1,6 @@
 import { createContext, useState, useContext, useEffect, useCallback } from 'react';
-import { getCurrentUser, logoutUser } from '../services/authService';
+import { getCurrentUser, logoutUser, refreshAuthToken } from '../services/authService';
+import { setUnauthorizedHandler, setTokenUpdateHandler } from '../services/api';
 import {
     getStoredToken, getStoredUser, persistAuth, clearAuthStorage, migrateLegacyAuthStorage,
 } from '../utils/authStorage';
@@ -82,6 +83,35 @@ export const AuthProvider = ({ children }) => {
         clearAuthStorage();
         localStorage.removeItem('profileData');
     };
+
+    useEffect(() => {
+        setUnauthorizedHandler(() => {
+            clearAuthStorage();
+            setUser(null);
+            setToken(null);
+            setAuthReady(true);
+        });
+        setTokenUpdateHandler((newToken) => setToken(newToken));
+        return () => {
+            setUnauthorizedHandler(null);
+            setTokenUpdateHandler(null);
+        };
+    }, []);
+
+    // Proactively refresh JWT before the 20-minute expiry while session is active (2h).
+    useEffect(() => {
+        if (!token) return undefined;
+        const intervalMs = 15 * 60 * 1000;
+        const id = setInterval(async () => {
+            try {
+                const data = await refreshAuthToken(token);
+                if (data?.token) setToken(data.token);
+            } catch {
+                // 401 interceptor handles logout on next API call
+            }
+        }, intervalMs);
+        return () => clearInterval(id);
+    }, [token]);
 
     return (
         <AuthContext.Provider value={{

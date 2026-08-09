@@ -4,6 +4,12 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
     plugins: [react()],
     appType: 'spa',
+    test: {
+        environment: 'jsdom',
+        globals: true,
+        setupFiles: ['./src/test/setup.js'],
+        include: ['src/**/*.test.{js,jsx}'],
+    },
     build: {
         chunkSizeWarningLimit: 600,
         rollupOptions: {

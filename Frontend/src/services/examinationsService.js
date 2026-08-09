@@ -13,14 +13,10 @@ export const getSemesterAssessmentStatus = (token, semesterId) =>
   apiGet(`${BASE}/semester/status/?semester_id=${semesterId}`, token);
 export const initializeSemesterAssessments = (data, token) =>
   apiPost(`${BASE}/semester/initialize/`, data, token);
-export const bulkScheduleFormalExams = (data, token) =>
-  apiPost(`${BASE}/semester/bulk-schedule/`, data, token);
 export const createExamination = (data, token) => apiPost(`${BASE}/create/`, data, token);
 export const getExamination = (id, token) => apiGet(`${BASE}/${id}/`, token);
 export const updateExamination = (id, data, token) => apiPut(`${BASE}/${id}/`, data, token);
 export const deleteExamination = (id, token) => apiDelete(`${BASE}/${id}/`, token);
-export const listExamSchedules = (examId, token) => apiGet(`${BASE}/${examId}/schedules/`, token);
-export const addExamSchedule = (id, data, token) => apiPost(`${BASE}/${id}/schedule/`, data, token);
 
 export const getMarksLockStatus = (params, token) => {
   const qs = new URLSearchParams(params).toString();
@@ -55,7 +51,5 @@ export const listOfferingEditRequests = (token, status = 'pending') => {
   return apiGet(`${BASE}/offering-edit-requests/${qs}`, token);
 };
 export const requestOfferingMarksEdit = (data, token) => apiPost(`${BASE}/offering-edit-requests/`, data, token);
-export const reviewOfferingMarksEdit = (id, action, token, remarks = '') =>
-  apiPost(`${BASE}/offering-edit-requests/${id}/review/`, { action, remarks }, token);
-export const computeSectionGrades = computeOfferingGrades;
-export const unlockSectionMarks = unlockOfferingMarks;
+export const reviewOfferingMarksEdit = (id, data, token) =>
+  apiPost(`${BASE}/offering-edit-requests/${id}/review/`, data, token);

@@ -52,7 +52,8 @@ const RepeatRequestsPage = () => {
             {Toast}
             <PageHeader breadcrumb="DASHBOARD > ENROLLMENTS" title="Repeat Course Requests" />
             <p style={{ color: 'var(--text-secondary)', marginBottom: 16 }}>
-                Students request failed courses after paying semester fees. Approved repeats appear in their enrollments.
+                Students can only submit repeat requests that fit within the semester credit cap.
+                Enrolled CH is shown per row for reference.
             </p>
             <div style={{ marginBottom: 16 }}>
                 <select className="field-input field-select" value={filter} onChange={e => setFilter(e.target.value)}>
@@ -71,7 +72,9 @@ const RepeatRequestsPage = () => {
                                 <th>Sr#</th>
                                 <th>Student</th>
                                 <th>Course</th>
-                                <th>CH</th>
+                                <th>Req CH</th>
+                                <th>Enrolled CH</th>
+                                <th>Cap / After</th>
                                 <th>Semester</th>
                                 <th>Status</th>
                                 <th>Requested</th>
@@ -80,13 +83,21 @@ const RepeatRequestsPage = () => {
                         </thead>
                         <tbody>
                             {paginated.length === 0 ? (
-                                <EmptyRow colSpan={8} title="No requests found" />
+                                <EmptyRow colSpan={10} title="No requests found" />
                             ) : paginated.map((row, i) => (
                                 <tr key={row.request_id}>
                                     <td>{(page - 1) * pageSize + i + 1}</td>
                                     <td>{row.registration_number}<br /><small>{row.student_name}</small></td>
                                     <td>{row.course_code}<br /><small>{row.course_name}</small></td>
                                     <td>{row.credit_hours}</td>
+                                    <td>{row.enrolled_credit_hours ?? '—'}</td>
+                                    <td>
+                                        {row.max_semester_credit_hours ?? '—'} max
+                                        <br />
+                                        <small style={{ color: row.would_exceed_credit_cap ? '#ef4444' : 'var(--text-secondary)' }}>
+                                            → {row.credit_hours_after_approval ?? '—'} CH after
+                                        </small>
+                                    </td>
                                     <td>{row.semester_name}</td>
                                     <td><span className={getStatusBadgeClass(row.status)}>{row.status?.toUpperCase()}</span></td>
                                     <td>{row.requested_at ? new Date(row.requested_at).toLocaleDateString() : '—'}</td>
@@ -100,7 +111,9 @@ const RepeatRequestsPage = () => {
                                                     onChange={e => setRemarks(p => ({ ...p, [row.request_id]: e.target.value }))}
                                                 />
                                                 <div style={{ display: 'flex', gap: 8 }}>
-                                                    <button type="button" className="btn-save small" disabled={submitting === row.request_id}
+                                                    <button type="button" className="btn-save small"
+                                                        disabled={submitting === row.request_id || row.would_exceed_credit_cap}
+                                                        title={row.would_exceed_credit_cap ? 'Would exceed semester credit cap' : ''}
                                                         onClick={() => handleReview(row.request_id, 'approve')}>Approve</button>
                                                     <button type="button" className="btn-secondary small" disabled={submitting === row.request_id}
                                                         onClick={() => handleReview(row.request_id, 'reject')}>Reject</button>

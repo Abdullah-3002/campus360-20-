@@ -31,9 +31,7 @@ const Footer = () => {
                         <h4>About University</h4>
                         <ul className="footer-links">
                             <li><Link to="/" onClick={() => window.scrollTo(0, 0)}>Home</Link></li>
-                            <li><Link to="/signup">Undergraduate Programs</Link></li>
-                            <li><Link to="/signup">Postgraduate Programs</Link></li>
-                            <li><Link to="/signup">Apply &amp; View Fees</Link></li>
+                            <li><Link to="/signup">Apply Online</Link></li>
                             <li><Link to="/login">Faculty &amp; Staff Portal</Link></li>
                         </ul>
                     </div>

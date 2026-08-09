@@ -5,8 +5,6 @@ import {
     adminGetApplicationDetail,
     adminMakeDecision,
     adminDownloadDocument,
-    adminVerifyDocument,
-    adminReviewChallan,
     adminDeleteApplication,
     adminGetAdmissionSettings,
     adminUpdateAdmissionSettings,
@@ -27,7 +25,7 @@ const TAB_FILTERS = [
     { value: 'rejected', label: 'Rejected' },
 ];
 
-const DECIDED_STATUSES = new Set(['approved', 'rejected', 'waitlist', 'registered']);
+const DECIDED_STATUSES = new Set(['approved', 'rejected', 'registered']);
 
 const DetailRow = ({ label, value }) => (
     <div className="review-detail-row">
@@ -54,7 +52,6 @@ const AdmissionsReviewPage = () => {
     const [remarks, setRemarks] = useState('');
     const [selectedProgramId, setSelectedProgramId] = useState('');
     const [submitting, setSubmitting] = useState(false);
-    const [challanSubmitting, setChallanSubmitting] = useState(false);
     const [admissionsOpen, setAdmissionsOpen] = useState(true);
     const [settingsSaving, setSettingsSaving] = useState(false);
 
@@ -162,34 +159,6 @@ const AdmissionsReviewPage = () => {
 
     const hasDecision = detail && DECIDED_STATUSES.has(detail.status);
     const isRegistered = detail?.status === 'registered';
-
-    const [challanRemarks, setChallanRemarks] = useState('');
-
-    const handleChallanReview = async (action) => {
-        if (!selectedApp || challanSubmitting) return;
-        setChallanSubmitting(true);
-        try {
-            const result = await adminReviewChallan(selectedApp.id, action, challanRemarks, token);
-            showToast(result?.message || (action === 'accept' ? 'Challan accepted' : 'Challan rejected'));
-            setChallanRemarks('');
-            await refreshDetail(selectedApp.id);
-            await load({ silent: true });
-        } catch (e) {
-            alert(e.response?.data?.error || 'Failed to review challan');
-        } finally {
-            setChallanSubmitting(false);
-        }
-    };
-
-    const handleVerifyDoc = async (docId) => {
-        try {
-            await adminVerifyDocument(selectedApp.id, docId, token);
-            showToast('Document verified successfully!');
-            await refreshDetail(selectedApp.id);
-        } catch (e) {
-            alert(e.response?.data?.error || 'Failed to verify document');
-        }
-    };
 
     const handleDecision = async () => {
         if (!selectedApp) return;
@@ -491,7 +460,7 @@ const AdmissionsReviewPage = () => {
                                 <div className="data-table-wrapper">
                                     <table className="data-table">
                                         <thead>
-                                            <tr><th>Type</th><th>File</th><th>Status</th><th>Action</th></tr>
+                                            <tr><th>Type</th><th>File</th><th>OCR Status</th><th>Download</th></tr>
                                         </thead>
                                         <tbody>
                                             {(detail.applicant?.documents || []).length === 0 ? (
@@ -509,27 +478,16 @@ const AdmissionsReviewPage = () => {
                                                     </td>
                                                     <td>
                                                         <span className={doc.is_verified ? 'status-badge status-approved' : 'status-badge status-pending'}>
-                                                            {doc.is_verified ? 'VERIFIED' : 'PENDING'}
+                                                            {doc.is_verified ? 'OCR VERIFIED' : 'NOT UPLOADED'}
                                                         </span>
                                                     </td>
                                                     <td>
-                                                        <div style={{ display: 'flex', gap: '6px' }}>
-                                                            <button
-                                                                className="action-btn view-btn"
-                                                                onClick={() => handleDownloadDoc(doc.document_id, doc.file_name)}
-                                                            >
-                                                                Download
-                                                            </button>
-                                                            {!doc.is_verified && !isRegistered && (
-                                                                <button
-                                                                    className="btn-verify"
-                                                                    style={{ padding: '4px 8px', fontSize: '12px' }}
-                                                                    onClick={() => handleVerifyDoc(doc.document_id)}
-                                                                >
-                                                                    Approve / Verify
-                                                                </button>
-                                                            )}
-                                                        </div>
+                                                        <button
+                                                            className="action-btn view-btn"
+                                                            onClick={() => handleDownloadDoc(doc.document_id, doc.file_name)}
+                                                        >
+                                                            Download
+                                                        </button>
                                                     </td>
                                                 </tr>
                                             ))}
@@ -584,7 +542,6 @@ const AdmissionsReviewPage = () => {
                                             >
                                                 <option value="approved">Approve</option>
                                                 <option value="rejected">Reject</option>
-                                                <option value="waitlist">Waitlist</option>
                                             </select>
                                         </div>
                                     </div>

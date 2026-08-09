@@ -230,12 +230,8 @@ const LoginPage = () => {
                                     <PasswordValidation password={formData.password} isVisible={passwordFocused} />
                                 </div>
 
-                                {/* Remember Me & Forgot Password */}
+                                {/* Forgot Password */}
                                 <div className="checkbox-row">
-                                    <label className="checkbox-group">
-                                        <input type="checkbox" id="remember" disabled={loading} />
-                                        <span>Remember me</span>
-                                    </label>
                                     <button 
                                         type="button"
                                         className="forgot-password-link"

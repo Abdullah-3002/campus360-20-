@@ -1,8 +1,8 @@
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 
 import { useAuth } from '../context/AuthContext';
 
-import { dashboardPathForRole } from './paths';
+import { loginRedirectPath } from './paths';
 
 
 
@@ -11,10 +11,11 @@ import { dashboardPathForRole } from './paths';
 export default function GuestRoute({ children }) {
 
     const { user } = useAuth();
+    const location = useLocation();
 
     if (user?.user_type) {
 
-        return <Navigate to={dashboardPathForRole(user.user_type)} replace />;
+        return <Navigate to={loginRedirectPath(user.user_type, location.state?.from)} replace />;
 
     }
 

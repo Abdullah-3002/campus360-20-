@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { confirmPasswordReset } from '../services/authService';
 import PasswordValidation from '../components/PasswordValidation';
+import { patterns } from '../utils/validation';
 import { LockIcon, EyeIcon, EyeOffIcon } from '../Icons';
 
 const ResetPasswordPage = () => {
@@ -27,8 +28,8 @@ const ResetPasswordPage = () => {
             setError('Invalid or missing reset link. Request a new one from the login page.');
             return;
         }
-        if (password.length < 8) {
-            setError('Password must be at least 8 characters.');
+        if (!patterns.password.test(password)) {
+            setError('Password must be at least 8 characters with uppercase, lowercase, number, and special character.');
             return;
         }
         if (password !== confirm) {
@@ -69,10 +70,10 @@ const ResetPasswordPage = () => {
                         <p className="subtitle">Enter a new password for your account.</p>
 
                         {!token && (
-                            <p style={{ color: '#ef4444', marginBottom: '12px', fontSize: '0.9rem' }}>
+                            <div className="api-error-message">
                                 This reset link is invalid.{' '}
-                                <Link to="/forgot-password">Request a new link</Link>.
-                            </p>
+                                <Link to="/forgot-password" className="link-btn">Request a new link</Link>.
+                            </div>
                         )}
 
                         <form onSubmit={handleSubmit}>
@@ -102,7 +103,7 @@ const ResetPasswordPage = () => {
                                         {showPassword ? <EyeOffIcon /> : <EyeIcon />}
                                     </button>
                                 </div>
-                                {passwordFocused && <PasswordValidation password={password} />}
+                                {passwordFocused && <PasswordValidation password={password} isVisible={passwordFocused} />}
                             </div>
 
                             <div className="form-group" style={{ marginBottom: '25px' }}>
@@ -131,18 +132,15 @@ const ResetPasswordPage = () => {
                                 </div>
                             </div>
 
-                            {error && <p style={{ color: '#ef4444', marginBottom: '12px', fontSize: '0.9rem' }}>{error}</p>}
-                            {message && <p style={{ color: '#16a34a', marginBottom: '12px', fontSize: '0.9rem' }}>{message}</p>}
+                            {error && <div className="api-error-message">{error}</div>}
+                            {message && <div className="auth-success-message">{message}</div>}
 
                             <button type="submit" className="login-btn-full" disabled={loading || !token}>
                                 {loading ? 'Saving...' : 'RESET PASSWORD'}
                             </button>
                         </form>
 
-                        <button
-                            onClick={() => navigate('/login')}
-                            style={{ width: '100%', background: 'transparent', border: 'none', color: '#9ca3af', marginTop: '20px', cursor: 'pointer', fontSize: '0.9rem' }}
-                        >
+                        <button type="button" className="back-home-btn" onClick={() => navigate('/login')}>
                             ← Back to Login
                         </button>
                     </div>

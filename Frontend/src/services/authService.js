@@ -60,6 +60,14 @@ export const confirmPasswordReset = async (token, newPassword) => {
     const response = await axios.post(`${BASE_URL}/auth/password-reset/confirm/`, {
         token,
         new_password: newPassword,
+        confirm_password: newPassword,
+    });
+    return response.data;
+};
+
+export const refreshAuthToken = async (token) => {
+    const response = await axios.post(`${BASE_URL}/auth/refresh/`, {}, {
+        headers: { Authorization: `Bearer ${token}` },
     });
     return response.data;
 };

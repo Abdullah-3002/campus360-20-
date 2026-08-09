@@ -1,7 +1,13 @@
-// src/dashboard/Pages/AdmissionListingPage.jsx
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../../context/AuthContext';
 import { getMyApplications, getApplicantProfile, getMyDocuments, deleteApplication as deleteApplicationApi } from '../../../services/admissionService';
+import {
+    isPersonalDetailsComplete,
+    isResidenceDetailsComplete,
+    isEmergencyContactComplete,
+    isGuardianDetailsComplete,
+    arePersonalDocumentsComplete,
+} from '../../../utils/validation';
 import { CheckIcon, AlertCircleIcon, PlusIcon, FileTextIcon, TrashIcon } from '../../Icons';
 
 const EyeIcon = ({ size = 16 }) => (
@@ -24,169 +30,78 @@ const AdmissionListingPage = ({ onCreateNew, onAiRecommendation, readOnly = fals
         { label: 'Personal Documents (CNIC, Domicile, Photograph)', status: 'pending', key: 'documents' },
     ]);
 
-    // Helper functions to check completion status
- // Helper functions to check completion status - FIXED
-const isPersonalDetailsComplete = (profile) => {
-    if (!profile) return false;
-    
-    // Handle both camelCase (frontend) and snake_case (backend)
-    const firstName = profile.firstName || profile.first_name;
-    const lastName = profile.lastName || profile.last_name;
-    const fatherName = profile.fatherName || profile.father_name;
-    const cnic = profile.cnic;
-    const gender = profile.gender;
-    const cellPhone = profile.cellPhone || profile.phone;
-    const email = profile.email;
-    
-    const requiredFields = [firstName, lastName, fatherName, cnic, gender, cellPhone];
-    return requiredFields.every(field => field && field.toString().trim() !== '');
-};
+    const loadChecklistStatus = async () => {
+        try {
+            const profile = await getApplicantProfile(token);
+            const hasPersonalData = profile && (
+                profile.firstName || profile.first_name ||
+                profile.lastName || profile.last_name ||
+                profile.cnic
+            );
 
-const isResidenceDetailsComplete = (profile) => {
-    if (!profile) return false;
-    
-    // Try nested object first, then flat structure
-    let perm_country = profile.residence?.perm_country || profile.perm_country;
-    let perm_state = profile.residence?.perm_state || profile.perm_state;
-    let perm_city = profile.residence?.perm_city || profile.perm_city;
-    let perm_address = profile.residence?.perm_address || profile.perm_address;
-    
-    return !!(perm_country && perm_country.toString().trim() !== '' &&
-              perm_state && perm_state.toString().trim() !== '' &&
-              perm_city && perm_city.toString().trim() !== '' &&
-              perm_address && perm_address.toString().trim() !== '');
-};
+            if (!profile || !hasPersonalData) {
+                setChecklistItems([
+                    { label: 'Personal Details', status: 'pending', key: 'personal' },
+                    { label: 'Residence Details', status: 'pending', key: 'residence' },
+                    { label: 'Emergency Contact', status: 'pending', key: 'emergency' },
+                    { label: 'Guardian Details', status: 'pending', key: 'guardian' },
+                    { label: 'Personal Documents (CNIC, Domicile, Photograph)', status: 'pending', key: 'documents' },
+                ]);
+                return;
+            }
 
-const isEmergencyContactComplete = (profile) => {
-    if (!profile) return false;
-    
-    // Try nested object first, then flat structure
-    let name = profile.emergency?.name || profile.emergency_name;
-    let relation = profile.emergency?.relation || profile.emergency_relation;
-    let phone = profile.emergency?.phone || profile.emergency_phone;
-    
-    return !!(name && name.toString().trim() !== '' &&
-              relation && relation.toString().trim() !== '' &&
-              phone && phone.toString().trim() !== '');
-};
+            const docs = await getMyDocuments(token);
+            const docsArray = Array.isArray(docs) ? docs : (docs?.results || []);
+            const updatedChecklist = [
+                {
+                    label: 'Personal Details',
+                    status: isPersonalDetailsComplete(profile) ? 'completed' : 'pending',
+                    key: 'personal',
+                },
+                {
+                    label: 'Residence Details',
+                    status: isResidenceDetailsComplete(profile) ? 'completed' : 'pending',
+                    key: 'residence',
+                },
+                {
+                    label: 'Emergency Contact',
+                    status: isEmergencyContactComplete(profile) ? 'completed' : 'pending',
+                    key: 'emergency',
+                },
+                {
+                    label: 'Guardian Details',
+                    status: isGuardianDetailsComplete(profile) ? 'completed' : 'pending',
+                    key: 'guardian',
+                },
+                {
+                    label: 'Personal Documents (CNIC, Domicile, Photograph)',
+                    status: arePersonalDocumentsComplete(docsArray) ? 'completed' : 'pending',
+                    key: 'documents',
+                },
+            ];
+            setChecklistItems(updatedChecklist);
 
-const isGuardianDetailsComplete = (profile) => {
-    if (!profile) return false;
-    
-    // Try nested object first, then flat structure
-    let name = profile.guardian?.name || profile.guardian_name;
-    let cnic = profile.guardian?.cnic || profile.guardian_cnic;
-    let relation = profile.guardian?.relation || profile.guardian_relation;
-    
-    return !!(name && name.toString().trim() !== '' &&
-              cnic && cnic.toString().trim() !== '' &&
-              relation && relation.toString().trim() !== '');
-};
-
-const arePersonalDocumentsComplete = (documents) => {
-    const requiredDocuments = ['cnic_front', 'cnic_back', 'domicile', 'photograph'];
-    const uploadedTypes = documents.map(doc => doc.document_type);
-    return requiredDocuments.every(type => uploadedTypes.includes(type));
-};
-
-const loadChecklistStatus = async () => {
-    try {
-        // Fetch profile data
-        const profile = await getApplicantProfile(token);
-        console.log('Raw profile data:', profile); // Debug log
-        
-        // IMPROVED: Check if profile has ANY data instead of looking for firstName
-        const hasPersonalData = profile && (
-            profile.firstName || profile.first_name || 
-            profile.lastName || profile.last_name || 
-            profile.cnic
-        );
-        
-        if (!profile || !hasPersonalData) {
-            console.log('No profile data found');
-            const pendingChecklist = [
+            const completedCount = updatedChecklist.filter((item) => item.status === 'completed').length;
+            localStorage.setItem('profileCompletionPercentage', (completedCount / updatedChecklist.length) * 100);
+        } catch (error) {
+            console.error('Failed to load checklist status:', error);
+            setChecklistItems([
                 { label: 'Personal Details', status: 'pending', key: 'personal' },
                 { label: 'Residence Details', status: 'pending', key: 'residence' },
                 { label: 'Emergency Contact', status: 'pending', key: 'emergency' },
                 { label: 'Guardian Details', status: 'pending', key: 'guardian' },
                 { label: 'Personal Documents (CNIC, Domicile, Photograph)', status: 'pending', key: 'documents' },
-            ];
-            setChecklistItems(pendingChecklist);
-            return;
+            ]);
         }
-        
-        // Fetch documents data
-        const docs = await getMyDocuments(token);
-        const docsArray = Array.isArray(docs) ? docs : (docs?.results || []);
-        console.log('Documents:', docsArray); // Debug log
-        
-        // Update checklist status
-        const updatedChecklist = [
-            { 
-                label: 'Personal Details', 
-                status: isPersonalDetailsComplete(profile) ? 'completed' : 'pending', 
-                key: 'personal' 
-            },
-            { 
-                label: 'Residence Details', 
-                status: isResidenceDetailsComplete(profile) ? 'completed' : 'pending', 
-                key: 'residence' 
-            },
-            { 
-                label: 'Emergency Contact', 
-                status: isEmergencyContactComplete(profile) ? 'completed' : 'pending', 
-                key: 'emergency' 
-            },
-            { 
-                label: 'Guardian Details', 
-                status: isGuardianDetailsComplete(profile) ? 'completed' : 'pending', 
-                key: 'guardian' 
-            },
-            { 
-                label: 'Personal Documents (CNIC, Domicile, Photograph)', 
-                status: arePersonalDocumentsComplete(docsArray) ? 'completed' : 'pending', 
-                key: 'documents' 
-            },
-        ];
-        
-        console.log('Checklist status:', updatedChecklist); // Debug log
-        setChecklistItems(updatedChecklist);
-        
-        // Calculate overall completion percentage
-        const completedCount = updatedChecklist.filter(item => item.status === 'completed').length;
-        const totalCount = updatedChecklist.length;
-        const completionPercentage = (completedCount / totalCount) * 100;
-        
-        localStorage.setItem('profileCompletionPercentage', completionPercentage);
-        
-    } catch (error) {
-        console.error('Failed to load checklist status:', error);
-        // Set all as pending on error
-        const pendingChecklist = [
-            { label: 'Personal Details', status: 'pending', key: 'personal' },
-            { label: 'Residence Details', status: 'pending', key: 'residence' },
-            { label: 'Emergency Contact', status: 'pending', key: 'emergency' },
-            { label: 'Guardian Details', status: 'pending', key: 'guardian' },
-            { label: 'Personal Documents (CNIC, Domicile, Photograph)', status: 'pending', key: 'documents' },
-        ];
-        setChecklistItems(pendingChecklist);
-    }
-};
+    };
 
     const loadApplications = async () => {
         setLoading(true);
         setError(null);
         try {
-            console.log('Fetching applications...');
             const data = await getMyApplications(token);
-            console.log('Applications data:', data);
-            
             const appsArray = Array.isArray(data) ? data : (data?.results || []);
             setApplications(appsArray);
-            
-            if (appsArray.length === 0) {
-                console.log('No applications found');
-            }
         } catch (error) {
             console.error('Failed to load applications:', error);
             setError(error.response?.data?.message || error.message || 'Failed to load applications');
@@ -285,12 +200,12 @@ const loadChecklistStatus = async () => {
                 </div>
                 <button
                     type="button"
-                    className="btn-verify"
+                    className="btn-ai-recommend"
                     onClick={onAiRecommendation}
                     title="Get AI-powered degree recommendations based on your profile"
-                    style={{ whiteSpace: 'nowrap' }}
+                    style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 8 }}
                 >
-                    AI Degree Recommendation
+                    <span aria-hidden="true">✨</span> AI Degree Recommendation
                 </button>
             </div>
 

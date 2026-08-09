@@ -20,7 +20,8 @@ export function isPathForRole(pathname, userType) {
 
 export function loginRedirectPath(userType, fromPath) {
     const base = dashboardPathForRole(userType);
-    if (fromPath && isPathForRole(fromPath, userType)) return fromPath;
+    if (!fromPath || fromPath === '/login' || fromPath === '/signup') return base;
+    if (isPathForRole(fromPath.split('?')[0], userType)) return fromPath;
     return base;
 }
 

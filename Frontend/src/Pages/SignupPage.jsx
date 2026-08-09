@@ -1,6 +1,6 @@
 // src/pages/SignupPage.jsx
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { registerUser } from '../services/authService';
 import { getPublicAdmissionSettings } from '../services/admissionService';
 import { UserIcon, CalendarIcon, MailIcon, LockIcon, EyeIcon, EyeOffIcon } from '../Icons';
@@ -17,6 +17,7 @@ import {
 
 const SignupPage = () => {
     const navigate = useNavigate();
+    const location = useLocation();
     const [admissionsOpen, setAdmissionsOpen] = useState(true);
     const [settingsLoading, setSettingsLoading] = useState(true);
     const [formData, setFormData] = useState({ 
@@ -137,7 +138,7 @@ const SignupPage = () => {
                 }
             );
             alert('Account created! Please log in.');
-            navigate('/login');
+            navigate('/login', { state: { from: location.state?.from } });
         } catch (error) {
             const data = error.response?.data;
             if (data?.email) {

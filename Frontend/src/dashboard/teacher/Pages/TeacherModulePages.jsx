@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../../context/AuthContext';
-import { getMySections, getSectionStudents, submitFinalMarks } from '../../../services/sectionsService';
+import { getMyOfferings, getOfferingStudents, submitFinalMarks } from '../../../services/offeringsService';
 import {
     listExaminations, enterMarks, listMarks, requestMarksEdit, getMarksLockStatus,
     createContinuousAssessment, requestOfferingMarksEdit,
 } from '../../../services/examinationsService';
 import { listAttendance, markAttendance, nextLectureNumber, teacherLeaves, reviewLeave } from '../../../services/attendanceService';
-import { listNotifications, listAnnouncements, createAnnouncement, getAnnouncementTargetOptions } from '../../../services/notificationsService';
+import { listNotifications, markNotificationRead, markAllNotificationsRead, listAnnouncements, createAnnouncement, getAnnouncementTargetOptions } from '../../../services/notificationsService';
 import { normalizeList } from '../../../services/api';
 import { listDepartments, listPrograms } from '../../../services/academicsService';
 import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass, TableSearchBar } from '../../shared/helpers';
@@ -68,7 +68,7 @@ export const TeacherSectionsPage = () => {
         params.set('active', tab === 'completed' ? 'false' : 'true');
         if (filters.department_id) params.set('department_id', filters.department_id);
         if (filters.program_id) params.set('program_id', filters.program_id);
-        getMySections(token, params.toString())
+        getMyOfferings(token, params.toString())
             .then(d => setItems(normalizeList(d)))
             .catch(console.error)
             .finally(() => setLoading(false));
@@ -215,7 +215,7 @@ export const TeacherAttendancePage = () => {
     useEffect(() => {
         if (token) {
             load().finally(() => setLoading(false));
-            getMySections(token).then(d => {
+            getMyOfferings(token).then(d => {
                 const list = normalizeList(d);
                 setSections(list);
                 if (list.length > 0) setSelectedSection(String(list[0].offering_id || list[0].section_id));
@@ -236,7 +236,7 @@ export const TeacherAttendancePage = () => {
         if (!secId) return;
         setFetchingStudents(true);
         try {
-            const list = await getSectionStudents(secId, token);
+            const list = await getOfferingStudents(secId, token);
             setStudents(Array.isArray(list) ? list : []);
             const initialMap = {};
             (Array.isArray(list) ? list : []).forEach(s => { initialMap[s.student_id] = 'present'; });
@@ -417,16 +417,16 @@ export const TeacherExaminationsPage = () => {
     const [lockStatus, setLockStatus] = useState(null);
     const [studentEditMap, setStudentEditMap] = useState({});
     const [editRequestModal, setEditRequestModal] = useState(null);
-    const [editRequestForm, setEditRequestForm] = useState({ reason: '', hours: 48 });
+    const [editRequestForm, setEditRequestForm] = useState({ reason: '', hours: '', minutes: 120 });
     const [showContinuousModal, setShowContinuousModal] = useState(false);
-    const [continuousForm, setContinuousForm] = useState({ offering_id: '', exam_name: '', weight_percentage: '', total_marks: 100 });
+    const [continuousForm, setContinuousForm] = useState({ offering_id: '', assessment_category: 'quiz', exam_name: '', weight_percentage: '', total_marks: 100 });
     const [creatingContinuous, setCreatingContinuous] = useState(false);
 
     useEffect(() => {
         if (!token) return;
         Promise.all([
             listExaminations(token).then(d => setItems(normalizeList(d))),
-            getMySections(token).then(d => setSections(normalizeList(d))),
+            getMyOfferings(token).then(d => setSections(normalizeList(d))),
         ]).finally(() => setLoading(false));
     }, [token]);
 
@@ -439,7 +439,7 @@ export const TeacherExaminationsPage = () => {
             const offeringId = exam.offering || exam.section;
             const [marksData, secStudents, lockData] = await Promise.all([
                 listMarks(exam.exam_id, token),
-                offeringId ? getSectionStudents(offeringId, token) : Promise.resolve([]),
+                offeringId ? getOfferingStudents(offeringId, token) : Promise.resolve([]),
                 getMarksLockStatus({ exam_id: exam.exam_id }, token),
             ]);
             const markList = normalizeList(marksData);
@@ -490,7 +490,7 @@ export const TeacherExaminationsPage = () => {
             student_name: student.username,
             registration_number: student.registration_number,
         });
-        setEditRequestForm({ reason: '', hours: 48 });
+        setEditRequestForm({ reason: '', hours: '', minutes: 120 });
     };
 
     const submitEditRequest = async () => {
@@ -507,7 +507,8 @@ export const TeacherExaminationsPage = () => {
                 student_id: editRequestModal.student_id,
                 exam_id: selectedExam.exam_id,
                 reason: editRequestForm.reason.trim(),
-                hours: parseInt(editRequestForm.hours, 10) || 48,
+                hours: editRequestForm.hours === '' ? 0 : parseInt(editRequestForm.hours, 10) || 0,
+                minutes: editRequestForm.minutes === '' ? 0 : parseInt(editRequestForm.minutes, 10) || 0,
             }, token);
             showToast('Marks edit request submitted');
             setEditRequestModal(null);
@@ -525,7 +526,7 @@ export const TeacherExaminationsPage = () => {
             showToast('Final marks submitted. Section locked.');
             const [exams, secs] = await Promise.all([
                 listExaminations(token).then(d => normalizeList(d)),
-                getMySections(token).then(d => normalizeList(d)),
+                getMyOfferings(token).then(d => normalizeList(d)),
             ]);
             setItems(exams);
             setSections(secs);
@@ -535,7 +536,7 @@ export const TeacherExaminationsPage = () => {
     };
 
     const submitContinuousAssessment = async () => {
-        const { offering_id, exam_name, weight_percentage, total_marks } = continuousForm;
+        const { offering_id, assessment_category, exam_name, weight_percentage, total_marks } = continuousForm;
         if (!offering_id || !exam_name.trim() || weight_percentage === '') {
             alert('Course, assessment name, and weight are required.');
             return;
@@ -544,13 +545,14 @@ export const TeacherExaminationsPage = () => {
         try {
             await createContinuousAssessment({
                 offering_id: parseInt(offering_id, 10),
+                assessment_category,
                 exam_name: exam_name.trim(),
                 weight_percentage: parseFloat(weight_percentage),
                 total_marks: parseFloat(total_marks) || 100,
             }, token);
             showToast('Continuous assessment created');
             setShowContinuousModal(false);
-            setContinuousForm({ offering_id: '', exam_name: '', weight_percentage: '', total_marks: 100 });
+            setContinuousForm({ offering_id: '', assessment_category: 'quiz', exam_name: '', weight_percentage: '', total_marks: 100 });
             const exams = await listExaminations(token).then(d => normalizeList(d));
             setItems(exams);
         } catch (e) {
@@ -670,8 +672,17 @@ export const TeacherExaminationsPage = () => {
                             </div>
                             <div className="modal-body">
                                 <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
-                                    Continuous components share a 30% cap (Mid 30%, Final 40%).
+                                    Quiz, assignment, and presentation each max 10% (30% continuous total). Mid 30% and Final 40% are fixed.
                                 </p>
+                                <div className="field-group">
+                                    <label className="field-label">Category</label>
+                                    <select className="field-input field-select" value={continuousForm.assessment_category}
+                                        onChange={e => setContinuousForm({ ...continuousForm, assessment_category: e.target.value })}>
+                                        <option value="quiz">Quiz (max 10% total)</option>
+                                        <option value="assignment">Assignment (max 10% total)</option>
+                                        <option value="presentation">Presentation / Project (max 10% total)</option>
+                                    </select>
+                                </div>
                                 <div className="field-group">
                                     <label className="field-label">Course</label>
                                     <select className="field-input field-select" value={continuousForm.offering_id}
@@ -693,7 +704,7 @@ export const TeacherExaminationsPage = () => {
                                 <div className="two-column-grid">
                                     <div className="field-group">
                                         <label className="field-label">Weight (% of final)</label>
-                                        <input type="number" className="field-input" min={1} max={30} step={0.5}
+                                        <input type="number" className="field-input" min={1} max={10} step={0.5}
                                             value={continuousForm.weight_percentage}
                                             onChange={e => setContinuousForm({ ...continuousForm, weight_percentage: e.target.value })} />
                                     </div>
@@ -735,12 +746,21 @@ export const TeacherExaminationsPage = () => {
                                     onChange={e => setEditRequestForm({ ...editRequestForm, reason: e.target.value })}
                                     placeholder="Explain why marks need to be corrected..." />
                             </div>
-                            <div className="field-group">
-                                <label className="field-label">Requested access (hours)</label>
-                                <input type="number" className="field-input" min={1} max={168}
-                                    value={editRequestForm.hours}
-                                    onChange={e => setEditRequestForm({ ...editRequestForm, hours: e.target.value })} />
+                            <div className="two-column-grid">
+                                <div className="field-group">
+                                    <label className="field-label">Hours (optional)</label>
+                                    <input type="number" className="field-input" min={0} max={168}
+                                        value={editRequestForm.hours}
+                                        onChange={e => setEditRequestForm({ ...editRequestForm, hours: e.target.value })} />
+                                </div>
+                                <div className="field-group">
+                                    <label className="field-label">Minutes (optional)</label>
+                                    <input type="number" className="field-input" min={0} max={59}
+                                        value={editRequestForm.minutes}
+                                        onChange={e => setEditRequestForm({ ...editRequestForm, minutes: e.target.value })} />
+                                </div>
                             </div>
+                            <p className="field-hint">Use hours, minutes, or both. Default is 2 hours if both are empty.</p>
                         </div>
                         <div className="modal-footer">
                             <button className="btn-secondary" onClick={() => setEditRequestModal(null)}>Cancel</button>
@@ -760,12 +780,27 @@ export const TeacherNotificationsPage = () => {
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
     const [selected, setSelected] = useState(null);
-    useEffect(() => { if (token) listNotifications(token).then(d => setItems(normalizeList(d))).catch(console.error).finally(() => setLoading(false)); }, [token]);
+    const load = () => listNotifications(token).then(d => setItems(normalizeList(d)));
+    useEffect(() => { if (token) load().finally(() => setLoading(false)); }, [token]);
     const { search, setSearch, paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['title', 'message']);
+    const openNotification = async (item) => {
+        setSelected(item);
+        if (!item.is_read) {
+            await markNotificationRead(item.notification_id, token).catch(() => {});
+            load();
+        }
+    };
+    const handleMarkAllRead = async () => {
+        await markAllNotificationsRead(token).catch(() => {});
+        load();
+    };
     if (loading) return <LoadingSpinner />;
     return (
         <div className="page-container fade-in">
             <PageHeader breadcrumb="DASHBOARD > NOTIFICATIONS" title="Notifications" />
+            <div style={{ marginBottom: 12 }}>
+                <button type="button" className="btn-secondary small" onClick={handleMarkAllRead}>Mark all as read</button>
+            </div>
             <div className="form-card">
                 <TableSearchBar search={search} onSearchChange={(v) => { setSearch(v); setPage(1); }} placeholder="Search notifications..." />
                 <div className="data-table-wrapper">
@@ -773,7 +808,7 @@ export const TeacherNotificationsPage = () => {
                         <thead><tr><th>Sr#</th><th>Title</th><th>Preview</th><th>Date</th><th>Read</th></tr></thead>
                         <tbody>
                             {paginated.length === 0 ? <EmptyRow colSpan={5} icon={<BellIcon size={20} />} title="No notifications" /> : paginated.map((item, i) => (
-                                <tr key={i} style={{ cursor: 'pointer' }} onClick={() => setSelected(item)}>
+                                <tr key={i} style={{ cursor: 'pointer' }} onClick={() => openNotification(item)}>
                                     <td>{(page-1)*pageSize+i+1}</td><td>{item.title || item.subject || '—'}</td>
                                     <td>{(item.message || '').substring(0, 50)}...</td>
                                     <td>{formatDate(item.created_at)}</td><td>{item.is_read ? 'Yes' : 'No'}</td>

@@ -38,7 +38,6 @@ const FeeStructurePage = () => {
         fee_type: 'semester_fee',
         amount: '',
         effective_from: new Date().toISOString().slice(0, 10),
-        effective_to: '',
     });
 
     const load = useCallback(async () => {
@@ -88,7 +87,6 @@ const FeeStructurePage = () => {
             fee_type: 'semester_fee',
             amount: '',
             effective_from: new Date().toISOString().slice(0, 10),
-            effective_to: '',
         });
     };
 
@@ -112,7 +110,6 @@ const FeeStructurePage = () => {
                 fee_type: form.fee_type,
                 amount: form.amount,
                 effective_from: form.effective_from,
-                effective_to: form.effective_to || null,
             }, token);
             showToast('Fee structure added');
             setShowModal(false);
@@ -185,13 +182,12 @@ const FeeStructurePage = () => {
                                     <th>Fee Type</th>
                                     <th>Amount (Rs.)</th>
                                     <th>Effective From</th>
-                                    <th>Effective To</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {paginated.length === 0 ? (
-                                    <EmptyRow colSpan={9} icon={<FileTextIcon size={20} />} title="No fee structures configured" />
+                                    <EmptyRow colSpan={8} icon={<FileTextIcon size={20} />} title="No fee structures configured" />
                                 ) : paginated.map((row, i) => (
                                     <tr key={row.structure_id}>
                                         <td>{(page - 1) * pageSize + i + 1}</td>
@@ -201,7 +197,6 @@ const FeeStructurePage = () => {
                                         <td>{row.fee_type_display || row.fee_type}</td>
                                         <td>{row.amount}</td>
                                         <td>{formatDate(row.effective_from)}</td>
-                                        <td>{row.effective_to ? formatDate(row.effective_to) : '—'}</td>
                                         <td>
                                             <button type="button" className="action-btn danger" onClick={() => handleDelete(row.structure_id)}>
                                                 <TrashIcon />
@@ -268,17 +263,10 @@ const FeeStructurePage = () => {
                                     <input type="number" min="0" step="0.01" className="field-input" required
                                         value={form.amount} onChange={e => setForm(f => ({ ...f, amount: e.target.value }))} />
                                 </div>
-                                <div className="two-column-grid">
-                                    <div className="field-group">
-                                        <label className="field-label">Effective From <span className="required">*</span></label>
-                                        <input type="date" className="field-input" required
-                                            value={form.effective_from} onChange={e => setForm(f => ({ ...f, effective_from: e.target.value }))} />
-                                    </div>
-                                    <div className="field-group">
-                                        <label className="field-label">Effective To</label>
-                                        <input type="date" className="field-input"
-                                            value={form.effective_to} onChange={e => setForm(f => ({ ...f, effective_to: e.target.value }))} />
-                                    </div>
+                                <div className="field-group">
+                                    <label className="field-label">Effective From <span className="required">*</span></label>
+                                    <input type="date" className="field-input" required
+                                        value={form.effective_from} onChange={e => setForm(f => ({ ...f, effective_from: e.target.value }))} />
                                 </div>
                             </div>
                             <div className="modal-footer">

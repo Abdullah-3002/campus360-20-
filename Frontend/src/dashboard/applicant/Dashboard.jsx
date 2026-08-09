@@ -6,7 +6,7 @@ import { pageIdFromPath } from '../../routes/paths';
 import { useDashboardNavigate } from '../../routes/useDashboardNavigate';
 import { getApplicantProfile, getMyDocuments, getAcademicRecords, getMyApplications, isApplicationLocked, hasRejectedApplication, getApplicationChallanPending } from '../../services/admissionService';
 import { saveFormDraft, clearFormDraft } from '../../utils/formDraft';
-import { hasMatricAndInter } from '../../utils/validation';
+import { hasMatricAndInter, isPersonalDetailsComplete, isResidenceDetailsComplete, isEmergencyContactComplete, isGuardianDetailsComplete, isProfileComplete } from '../../utils/validation';
 import ThemeToggle from '../../components/ThemeToggle';
 import '../../Dashboard.css';
 
@@ -40,36 +40,10 @@ import AdmissionFormPage from './Pages/AdmissionFormPage';
 import ChangePasswordPage from './Pages/ChangePasswordPage';
 import RejectedApplicationView from './Pages/RejectedApplicationView';
 import ApplicantChallanPanel from './Pages/ApplicantChallanPanel';
+import AiRecommendationPage from './Pages/AiRecommendationPage';
 
 // Sequential order of tabs
 const TAB_ORDER = ['personal', 'residence', 'emergency', 'guardian'];
-
-// ========== VALIDATION FUNCTIONS ==========
-
-const isPersonalDetailsComplete = (profileData) => {
-    const requiredFields = ['firstName', 'lastName', 'fatherName', 'cnic', 'gender', 'cellPhone'];
-    for (const field of requiredFields) {
-        if (!profileData[field] || profileData[field].toString().trim() === '') {
-            return false;
-        }
-    }
-    return true;
-};
-
-const isResidenceDetailsComplete = (profileData) => {
-    const residence = profileData.residence || {};
-    return !!(residence.perm_country && residence.perm_state && residence.perm_city && residence.perm_address);
-};
-
-const isEmergencyContactComplete = (profileData) => {
-    const emergency = profileData.emergency || {};
-    return !!(emergency.name && emergency.relation && emergency.phone);
-};
-
-const isGuardianDetailsComplete = (profileData) => {
-    const guardian = profileData.guardian || {};
-    return !!(guardian.name && guardian.cnic && guardian.relation);
-};
 
 // Get the highest completed tab index
 const getHighestCompletedTab = (profileData) => {
@@ -102,14 +76,6 @@ const getNextRequiredTab = (profileData) => {
     if (!isEmergencyContactComplete(profileData)) return 'emergency';
     if (!isGuardianDetailsComplete(profileData)) return 'guardian';
     return null;
-};
-
-// Check if all profile tabs are complete
-const isProfileComplete = (profileData) => {
-    return isPersonalDetailsComplete(profileData) && 
-           isResidenceDetailsComplete(profileData) && 
-           isEmergencyContactComplete(profileData) && 
-           isGuardianDetailsComplete(profileData);
 };
 
 // Check if all required documents are uploaded
@@ -697,11 +663,15 @@ const Dashboard = () => {
                             element={<AddAcademicInfoPage onCancel={() => goToPage('academic-info')} />}
                         />
                         <Route
+                            path="ai-recommendation"
+                            element={<AiRecommendationPage />}
+                        />
+                        <Route
                             path="application-list"
                             element={
                                 <AdmissionListingPage
                                     onCreateNew={navigateToNewApplication}
-                                    onAiRecommendation={() => alert('AI Degree Recommendation will be available soon.')}
+                                    onAiRecommendation={() => goToPage('ai-recommendation')}
                                     readOnly={isLocked}
                                 />
                             }

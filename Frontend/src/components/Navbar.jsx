@@ -57,9 +57,7 @@ const Navbar = () => {
                     <li className="dropdown">
                         <a href="#admission" onClick={(e) => { e.preventDefault(); scrollToSection('features'); }}>Admission <span className="arrow">▼</span></a>
                         <ul className="dropdown-menu">
-                            <li><Link to="/signup">Undergraduate Programs</Link></li>
-                            <li><Link to="/signup">Postgraduate Programs</Link></li>
-                            <li><Link to="/signup">Apply Online</Link></li>
+                            <li><a href="#features" onClick={(e) => { e.preventDefault(); scrollToSection('features'); }}>Admission Process</a></li>
                         </ul>
                     </li>
                     <li><a href="#contact" onClick={(e) => { e.preventDefault(); scrollToSection('footer'); }}>Contact</a></li>
@@ -71,7 +69,7 @@ const Navbar = () => {
                             Go to Dashboard
                         </button>
                     ) : (
-                        <button className="btn btn-apply" onClick={() => navigate('/login')}>Apply Now</button>
+                        <button className="btn btn-apply" onClick={() => navigate('/signup')}>Apply Online</button>
                     )}
                 </div>
             </div>

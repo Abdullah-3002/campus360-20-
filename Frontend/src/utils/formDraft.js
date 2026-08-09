@@ -23,8 +23,3 @@ export const clearFormDraft = (userId, formName) => {
     if (!userId) return;
     localStorage.removeItem(draftKey(userId, formName));
 };
-
-export const mergeProfileDraft = (userId, serverProfile) => {
-    // Server is source of truth after login — drafts caused stale empty data to overwrite DB values.
-    return serverProfile;
-};
