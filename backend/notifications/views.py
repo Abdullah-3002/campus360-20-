@@ -6,9 +6,59 @@ from django.utils import timezone
 from django.db.models import Q
 from accounts.permissions import IsAdmin, require_permission
 from students.models import Student
-from academics.models import DegreeProgram, Semester
+from academics.models import DegreeProgram, Semester, CourseOffering
 from .models import NotificationType, Notification, Announcement
 from .serializers import NotificationTypeSerializer, NotificationSerializer, AnnouncementSerializer
+
+
+def _teacher_eligible_offerings(faculty):
+    """Active enrolled courses where marks are not yet submitted (not completed)."""
+    return CourseOffering.objects.filter(
+        faculty=faculty,
+        is_active=True,
+        marks_locked=False,
+    ).select_related('course', 'semester')
+
+
+def _teacher_owns_eligible_offering(faculty, offering_id):
+    try:
+        offering_id = int(offering_id)
+    except (TypeError, ValueError):
+        return None
+    return _teacher_eligible_offerings(faculty).filter(offering_id=offering_id).first()
+
+
+def _parse_target_audience_option(data):
+    """Map target_audience_option to model fields. Returns data dict."""
+    target_opt = data.get('target_audience_option') or data.get('target_audience')
+    if not target_opt:
+        return data
+    if target_opt.startswith('offering_'):
+        offering_id = target_opt.split('_', 1)[1]
+        data['target_audience'] = 'course_offering'
+        data['target_offering'] = offering_id
+        data['target_program'] = None
+        data['target_semester'] = None
+    elif target_opt.startswith('batch_'):
+        data['target_audience'] = target_opt
+        data['target_program'] = None
+        data['target_semester'] = None
+        data['target_offering'] = None
+    elif target_opt.startswith('program_'):
+        prog_id = target_opt.split('_', 1)[1]
+        data['target_audience'] = 'specific_program'
+        data['target_program'] = prog_id
+        data['target_semester'] = None
+        data['target_offering'] = None
+    elif target_opt.startswith('semester_'):
+        sem_id = target_opt.split('_', 1)[1]
+        data['target_audience'] = 'students'
+        data['target_program'] = None
+        data['target_semester'] = sem_id
+        data['target_offering'] = None
+    else:
+        data['target_audience'] = target_opt
+    return data
 
 
 def _recipients_for_announcement(announcement):
@@ -18,6 +68,13 @@ def _recipients_for_announcement(announcement):
     audience = announcement.target_audience or 'all'
     qs = User.objects.filter(is_active=True)
 
+    if audience == 'course_offering' and announcement.target_offering_id:
+        from enrollments.models import CourseRegistration
+        student_ids = CourseRegistration.objects.filter(
+            offering_id=announcement.target_offering_id,
+            status='registered',
+        ).values_list('student_id', flat=True)
+        return qs.filter(user_type='student', student_profile__student_id__in=student_ids)
     if audience == 'students':
         if announcement.target_semester_id:
             from enrollments.models import Enrollment
@@ -109,16 +166,22 @@ def list_announcements(request):
     if user_type == 'student':
         student = Student.objects.filter(user=request.user).first()
         if student:
-            from enrollments.models import Enrollment
+            from enrollments.models import Enrollment, CourseRegistration
             enrolled_semester_ids = list(
                 Enrollment.objects.filter(student=student).values_list('semester_id', flat=True)
+            )
+            enrolled_offering_ids = list(
+                CourseRegistration.objects.filter(
+                    student=student, status='registered',
+                ).values_list('offering_id', flat=True)
             )
             qs = qs.filter(
                 Q(target_audience='all') |
                 Q(target_audience='students', target_semester__isnull=True) |
                 Q(target_audience='students', target_semester_id__in=enrolled_semester_ids) |
                 Q(target_audience=f'batch_{student.batch_year}') |
-                Q(target_audience='specific_program', target_program=student.program)
+                Q(target_audience='specific_program', target_program=student.program) |
+                Q(target_audience='course_offering', target_offering_id__in=enrolled_offering_ids)
             )
         else:
             qs = qs.filter(target_audience__in=['all', 'students'], target_semester__isnull=True)
@@ -153,48 +216,30 @@ def create_announcement(request):
                 status=status.HTTP_403_FORBIDDEN,
             )
         from faculty.models import Faculty
-        from academics.models import CourseOffering, ProgramCourse
         try:
             faculty = Faculty.objects.get(user=request.user)
         except Faculty.DoesNotExist:
             return Response({'error': 'Faculty profile required.'}, status=status.HTTP_403_FORBIDDEN)
-        taught_course_ids = CourseOffering.objects.filter(faculty=faculty, is_active=True).values_list('course_id', flat=True)
-        allowed_program_ids = set(
-            ProgramCourse.objects.filter(course_id__in=taught_course_ids).values_list('program_id', flat=True).distinct()
-        )
-        target_opt = data.get('target_audience_option') or data.get('target_audience') or 'students'
-        if target_opt.startswith('program_'):
-            prog_id = int(target_opt.split('_')[1])
-            if prog_id not in allowed_program_ids:
-                return Response(
-                    {'error': 'You can only announce to programs linked to your assigned courses.'},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-        data['target_audience'] = data.get('target_audience') or 'students'
+
+        target_opt = data.get('target_audience_option') or data.get('target_audience') or ''
+        if not str(target_opt).startswith('offering_'):
+            return Response(
+                {'error': 'Select one of your active enrolled courses as the announcement audience.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        offering_id = target_opt.split('_', 1)[1]
+        offering = _teacher_owns_eligible_offering(faculty, offering_id)
+        if not offering:
+            return Response(
+                {'error': 'You can only announce to your active courses that are not yet completed.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
     
     # Map context to content if sent
     if 'context' in data and 'content' not in data:
         data['content'] = data['context']
 
-    # Parse target audience option
-    target_opt = data.get('target_audience_option') or data.get('target_audience')
-    if target_opt:
-        if target_opt.startswith('batch_'):
-            data['target_audience'] = target_opt
-            data['target_program'] = None
-            data['target_semester'] = None
-        elif target_opt.startswith('program_'):
-            prog_id = target_opt.split('_')[1]
-            data['target_audience'] = 'specific_program'
-            data['target_program'] = prog_id
-            data['target_semester'] = None
-        elif target_opt.startswith('semester_'):
-            sem_id = target_opt.split('_')[1]
-            data['target_audience'] = 'students'
-            data['target_program'] = None
-            data['target_semester'] = sem_id
-        else:
-            data['target_audience'] = target_opt
+    data = _parse_target_audience_option(data)
 
     serializer = AnnouncementSerializer(data=data)
     if serializer.is_valid():
@@ -227,25 +272,19 @@ def announcement_detail(request, announcement_id):
         if 'context' in data and 'content' not in data:
             data['content'] = data['context']
 
-        # Parse target audience option
-        target_opt = data.get('target_audience_option') or data.get('target_audience')
-        if target_opt:
-            if target_opt.startswith('batch_'):
-                data['target_audience'] = target_opt
-                data['target_program'] = None
-                data['target_semester'] = None
-            elif target_opt.startswith('program_'):
-                prog_id = target_opt.split('_')[1]
-                data['target_audience'] = 'specific_program'
-                data['target_program'] = prog_id
-                data['target_semester'] = None
-            elif target_opt.startswith('semester_'):
-                sem_id = target_opt.split('_')[1]
-                data['target_audience'] = 'students'
-                data['target_program'] = None
-                data['target_semester'] = sem_id
-            else:
-                data['target_audience'] = target_opt
+        if request.user.user_type == 'teacher':
+            from faculty.models import Faculty
+            target_opt = data.get('target_audience_option') or data.get('target_audience') or ''
+            if target_opt.startswith('offering_'):
+                faculty = Faculty.objects.filter(user=request.user).first()
+                offering = _teacher_owns_eligible_offering(faculty, target_opt.split('_', 1)[1]) if faculty else None
+                if not offering:
+                    return Response(
+                        {'error': 'You can only announce to your active courses that are not yet completed.'},
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
+
+        data = _parse_target_audience_option(data)
 
         serializer = AnnouncementSerializer(announcement, data=data, partial=True)
         if serializer.is_valid():
@@ -264,8 +303,22 @@ def announcement_detail(request, announcement_id):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_announcement_target_options(request):
-    """Retrieve dynamic targeting options for announcements"""
-    # 1. Get unique active student batch years
+    """Retrieve dynamic targeting options for announcements."""
+    if request.user.user_type == 'teacher':
+        from faculty.models import Faculty
+        try:
+            faculty = Faculty.objects.get(user=request.user)
+        except Faculty.DoesNotExist:
+            return Response([])
+        options = []
+        for offering in _teacher_eligible_offerings(faculty).order_by('course__course_code'):
+            options.append({
+                'value': f'offering_{offering.offering_id}',
+                'label': f'{offering.course.course_code} — {offering.course.course_name} (enrolled students)',
+                'offering_id': offering.offering_id,
+            })
+        return Response(options)
+
     batches = Student.objects.filter(status='active').values_list('batch_year', flat=True).distinct()
     
     options = [

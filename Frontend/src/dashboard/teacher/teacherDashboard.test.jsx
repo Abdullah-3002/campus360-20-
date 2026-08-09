@@ -17,6 +17,7 @@ vi.mock('../../services/facultyService', () => ({
 
 vi.mock('../../services/offeringsService', () => ({
   getMyOfferings: vi.fn().mockResolvedValue([]),
+  getMyOfferingsForMarks: vi.fn().mockResolvedValue([]),
   getOfferingStudents: vi.fn().mockResolvedValue([]),
   submitFinalMarks: vi.fn(),
 }));
@@ -29,6 +30,7 @@ vi.mock('../../services/examinationsService', () => ({
   getMarksLockStatus: vi.fn().mockResolvedValue({}),
   createContinuousAssessment: vi.fn(),
   requestOfferingMarksEdit: vi.fn(),
+  updateExamination: vi.fn(),
 }));
 
 vi.mock('../../services/attendanceService', () => ({

@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../../context/AuthContext';
-import { getMyOfferings, getOfferingStudents, submitFinalMarks } from '../../../services/offeringsService';
+import { getMyOfferings, getMyOfferingsForMarks, getOfferingStudents, submitFinalMarks } from '../../../services/offeringsService';
 import {
     listExaminations, enterMarks, listMarks, requestMarksEdit, getMarksLockStatus,
-    createContinuousAssessment, requestOfferingMarksEdit,
+    createContinuousAssessment, requestOfferingMarksEdit, updateExamination,
 } from '../../../services/examinationsService';
 import { listAttendance, markAttendance, nextLectureNumber, teacherLeaves, reviewLeave } from '../../../services/attendanceService';
 import { listNotifications, markNotificationRead, markAllNotificationsRead, listAnnouncements, createAnnouncement, getAnnouncementTargetOptions } from '../../../services/notificationsService';
@@ -12,6 +12,57 @@ import { listDepartments, listPrograms } from '../../../services/academicsServic
 import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass, TableSearchBar } from '../../shared/helpers';
 import ModalPortal from '../../shared/ModalPortal';
 import { PlusIcon, BookIcon, ClipboardIcon, FileIcon, BellIcon, XIcon } from '../../Icons';
+
+const CATEGORY_CAPS = { quiz: 10, assignment: 10, presentation: 10 };
+const FIXED_WEIGHTS = { mid_term: 30, final: 40 };
+const CONTINUOUS_CATEGORIES = ['quiz', 'assignment', 'presentation'];
+const CATEGORY_LABELS = {
+    quiz: 'Quiz',
+    assignment: 'Assignment',
+    presentation: 'Presentation / Project',
+    mid_term: 'Mid Term Exam',
+    final: 'Final Term Exam',
+};
+
+const sumCategoryWeight = (exams, category) =>
+    exams
+        .filter(e => e.assessment_category === category && e.weight_percentage != null && parseFloat(e.weight_percentage) > 0)
+        .reduce((total, e) => total + parseFloat(e.weight_percentage), 0);
+
+const isTeacherContinuousExam = (exam) =>
+    CONTINUOUS_CATEGORIES.includes(exam.assessment_category)
+    && exam.weight_percentage != null
+    && parseFloat(exam.weight_percentage) > 0;
+
+const examsForMarksEntry = (exams) => {
+    const eligible = exams.filter(exam =>
+        exam.assessment_category === 'mid_term'
+        || exam.assessment_category === 'final'
+        || isTeacherContinuousExam(exam)
+    );
+    const order = { quiz: 1, assignment: 2, presentation: 3, mid_term: 4, final: 5 };
+    return eligible.sort((a, b) => {
+        const diff = (order[a.assessment_category] || 99) - (order[b.assessment_category] || 99);
+        return diff !== 0 ? diff : (a.exam_name || '').localeCompare(b.exam_name || '');
+    });
+};
+
+const buildWeightSummary = (exams) => {
+    const continuous = CONTINUOUS_CATEGORIES.map((category) => {
+        const used = sumCategoryWeight(exams, category);
+        const cap = CATEGORY_CAPS[category];
+        return { category, label: CATEGORY_LABELS[category], used, cap, remaining: Math.max(0, cap - used) };
+    });
+    const continuousUsed = continuous.reduce((t, c) => t + c.used, 0);
+    return {
+        continuous,
+        continuousUsed,
+        continuousCap: 30,
+        midFixed: FIXED_WEIGHTS.mid_term,
+        finalFixed: FIXED_WEIGHTS.final,
+        totalAllocated: continuousUsed + FIXED_WEIGHTS.mid_term + FIXED_WEIGHTS.final,
+    };
+};
 
 export const TeacherProfileModal = ({ profile, loading, onClose }) => (
     <div className="modal-overlay" onClick={onClose}>
@@ -407,6 +458,7 @@ export const TeacherExaminationsPage = () => {
     const { showToast, Toast } = useToast();
     const [items, setItems] = useState([]);
     const [sections, setSections] = useState([]);
+    const [selectedOffering, setSelectedOffering] = useState('');
     const [loading, setLoading] = useState(true);
     const [selectedExam, setSelectedExam] = useState(null);
     const [marks, setMarks] = useState([]);
@@ -421,14 +473,45 @@ export const TeacherExaminationsPage = () => {
     const [showContinuousModal, setShowContinuousModal] = useState(false);
     const [continuousForm, setContinuousForm] = useState({ offering_id: '', assessment_category: 'quiz', exam_name: '', weight_percentage: '', total_marks: 100 });
     const [creatingContinuous, setCreatingContinuous] = useState(false);
+    const [weightEditModal, setWeightEditModal] = useState(null);
+    const [savingWeight, setSavingWeight] = useState(false);
+
+    const loadExams = async (offeringId = selectedOffering) => {
+        if (!token) return [];
+        const params = offeringId ? `offering=${encodeURIComponent(offeringId)}` : '';
+        const exams = await listExaminations(token, params).then(d => normalizeList(d));
+        setItems(exams);
+        return exams;
+    };
 
     useEffect(() => {
         if (!token) return;
-        Promise.all([
-            listExaminations(token).then(d => setItems(normalizeList(d))),
-            getMyOfferings(token).then(d => setSections(normalizeList(d))),
-        ]).finally(() => setLoading(false));
+        getMyOfferingsForMarks(token)
+            .then(d => setSections(normalizeList(d)))
+            .finally(() => setLoading(false));
     }, [token]);
+
+    useEffect(() => {
+        if (!token || !selectedOffering) {
+            setItems([]);
+            return;
+        }
+        setLoading(true);
+        loadExams(selectedOffering).finally(() => setLoading(false));
+    }, [token, selectedOffering]);
+
+    const formatMarksError = (err) => {
+        const data = err?.response?.data;
+        if (!data) return err?.message || 'Failed to save marks';
+        if (data.error) return data.error;
+        if (Array.isArray(data.errors) && data.errors.length > 0) {
+            const first = data.errors[0];
+            if (typeof first === 'string') return first;
+            if (first?.error) return first.error;
+            if (first?.errors) return JSON.stringify(first.errors);
+        }
+        return 'Failed to save marks';
+    };
 
     const openMarks = async (exam) => {
         setSelectedExam(exam);
@@ -436,7 +519,7 @@ export const TeacherExaminationsPage = () => {
         setLockStatus(null);
         setStudentEditMap({});
         try {
-            const offeringId = exam.offering || exam.section;
+            const offeringId = exam.offering || exam.section || selectedOffering;
             const [marksData, secStudents, lockData] = await Promise.all([
                 listMarks(exam.exam_id, token),
                 offeringId ? getOfferingStudents(offeringId, token) : Promise.resolve([]),
@@ -474,8 +557,9 @@ export const TeacherExaminationsPage = () => {
             await enterMarks(selectedExam.exam_id, { marks: entries }, token);
             showToast('Marks saved');
             setShowMarksModal(false);
+            if (selectedOffering) await loadExams(selectedOffering);
         } catch (e) {
-            alert(e.response?.data?.error || 'Failed to save marks');
+            alert(formatMarksError(e));
         }
     };
 
@@ -524,12 +608,10 @@ export const TeacherExaminationsPage = () => {
         try {
             await submitFinalMarks(sectionId, token);
             showToast('Final marks submitted. Section locked.');
-            const [exams, secs] = await Promise.all([
-                listExaminations(token).then(d => normalizeList(d)),
-                getMyOfferings(token).then(d => normalizeList(d)),
-            ]);
-            setItems(exams);
+            setSelectedOffering('');
+            const secs = await getMyOfferingsForMarks(token).then(d => normalizeList(d));
             setSections(secs);
+            setItems([]);
         } catch (e) {
             alert(e.response?.data?.error || 'Failed to submit final marks');
         }
@@ -552,9 +634,8 @@ export const TeacherExaminationsPage = () => {
             }, token);
             showToast('Continuous assessment created');
             setShowContinuousModal(false);
-            setContinuousForm({ offering_id: '', assessment_category: 'quiz', exam_name: '', weight_percentage: '', total_marks: 100 });
-            const exams = await listExaminations(token).then(d => normalizeList(d));
-            setItems(exams);
+            setContinuousForm({ offering_id: selectedOffering || '', assessment_category: 'quiz', exam_name: '', weight_percentage: '', total_marks: 100 });
+            if (selectedOffering) await loadExams(selectedOffering);
         } catch (e) {
             alert(e.response?.data?.error || 'Failed to create assessment');
         } finally {
@@ -562,40 +643,185 @@ export const TeacherExaminationsPage = () => {
         }
     };
 
-    const activeSections = sections.filter(s => s.is_active && !s.marks_locked);
-    const { search, setSearch, paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(items, ['exam_name', 'course_code']);
-    if (loading) return <LoadingSpinner />;
+    const openWeightEdit = (exam) => {
+        setWeightEditModal({
+            exam_id: exam.exam_id,
+            exam_name: exam.exam_name,
+            assessment_category: exam.assessment_category,
+            weight_percentage: exam.weight_percentage ?? '',
+        });
+    };
+
+    const openAddAssessment = (category) => {
+        if (!selectedOffering) {
+            alert('Select a course first.');
+            return;
+        }
+        setContinuousForm({
+            offering_id: selectedOffering,
+            assessment_category: category,
+            exam_name: '',
+            weight_percentage: '',
+            total_marks: 100,
+        });
+        setShowContinuousModal(true);
+    };
+
+    const saveWeightEdit = async () => {
+        if (!weightEditModal) return;
+        const weight = parseFloat(weightEditModal.weight_percentage);
+        if (Number.isNaN(weight) || weight <= 0) {
+            alert('Enter a valid weight percentage.');
+            return;
+        }
+        setSavingWeight(true);
+        try {
+            await updateExamination(weightEditModal.exam_id, { weight_percentage: weight }, token);
+            showToast('Weight updated');
+            setWeightEditModal(null);
+            if (selectedOffering) await loadExams(selectedOffering);
+        } catch (e) {
+            alert(e.response?.data?.error || e.response?.data?.weight_percentage?.[0] || 'Failed to update weight');
+        } finally {
+            setSavingWeight(false);
+        }
+    };
+
+    const selectedSection = sections.find(s => String(s.offering_id || s.section_id) === String(selectedOffering));
+    const weightSummary = buildWeightSummary(items);
+    const weightIsComplete = Math.abs(weightSummary.totalAllocated - 100) < 0.01;
+    const marksExams = useMemo(() => examsForMarksEntry(items), [items]);
+    const canAdjustWeight = (exam) => isTeacherContinuousExam(exam);
+    const categorySummary = (category) => weightSummary.continuous.find(c => c.category === category);
+    const { search, setSearch, paginated, filtered, page, setPage, totalPages, pageSize } = useTableFilter(marksExams, ['exam_name', 'assessment_category']);
+    if (loading && !selectedOffering) return <LoadingSpinner />;
     return (
         <div className="page-container fade-in">
             {Toast}
             <PageHeader breadcrumb="DASHBOARD > EXAMINATIONS" title="Examinations & Marks" />
-            <div className="form-card">
-                {sections.length > 0 && (
-                    <div className="table-toolbar" style={{ flexWrap: 'wrap', gap: 8 }}>
-                        {activeSections.length > 0 && (
-                            <button type="button" className="btn-primary" onClick={() => {
-                                setContinuousForm(f => ({ ...f, offering_id: String(activeSections[0].offering_id || activeSections[0].section_id) }));
-                                setShowContinuousModal(true);
-                            }}>
-                                Add Continuous Assessment
-                            </button>
-                        )}
-                        {activeSections.map(s => (
-                            <button key={s.offering_id || s.section_id} className="btn-secondary" onClick={() => handleSubmitFinal(s.offering_id || s.section_id)}>
-                                Submit Final — {s.course_code}
-                            </button>
+
+            <div className="form-card" style={{ marginBottom: 16 }}>
+                <h3 style={{ margin: '0 0 12px 0' }}>Step 1 — Select Course</h3>
+                <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
+                    Choose one of your active enrolled courses. Completed or locked courses are not shown.
+                </p>
+                <div className="field-group" style={{ maxWidth: 420, marginBottom: 0 }}>
+                    <label className="field-label">Course <span className="required">*</span></label>
+                    <select
+                        className="field-input field-select"
+                        value={selectedOffering}
+                        onChange={e => { setSelectedOffering(e.target.value); setPage(1); }}
+                    >
+                        <option value="">Select course to begin</option>
+                        {sections.map(s => (
+                            <option key={s.offering_id || s.section_id} value={s.offering_id || s.section_id}>
+                                {s.course_code} — {s.course_name || s.program_code || 'Course'}
+                            </option>
                         ))}
-                    </div>
+                    </select>
+                </div>
+                {sections.length === 0 && !loading && (
+                    <p style={{ color: 'var(--text-secondary)', marginTop: 12 }}>No active courses available for marks entry.</p>
                 )}
-                <TableSearchBar search={search} onSearchChange={(v) => { setSearch(v); setPage(1); }} placeholder="Search exam, course..." />
+            </div>
+
+            {selectedOffering && (
+            <>
+            {loading ? <LoadingSpinner message="Loading course assessments..." /> : (
+            <>
+            <div className="form-card" style={{ marginBottom: 16 }}>
+                <h3 style={{ margin: '0 0 12px 0' }}>Step 2 — Set Weightage</h3>
+                <p style={{ color: 'var(--text-secondary)', marginBottom: 16 }}>
+                    Quiz, assignment, and presentation: up to 10% each (split across one or more items).
+                    Mid Term is fixed at 30% and Final at 40%.
+                </p>
+                <div style={{ display: 'grid', gap: 12, marginBottom: 16 }}>
+                    {weightSummary.continuous.map(row => (
+                        <div key={row.category} style={{ padding: '12px 14px', borderRadius: 8, background: 'var(--bg-secondary)' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                                <strong>{row.label}</strong>
+                                <span>{row.used.toFixed(1)}% / {row.cap}% used ({row.remaining.toFixed(1)}% remaining)</span>
+                            </div>
+                        </div>
+                    ))}
+                    <div style={{ padding: '12px 14px', borderRadius: 8, background: 'rgba(65,105,225,0.08)' }}>
+                        <strong>Mid Term Exam</strong> — <span>30% (fixed)</span>
+                    </div>
+                    <div style={{ padding: '12px 14px', borderRadius: 8, background: 'rgba(65,105,225,0.08)' }}>
+                        <strong>Final Term Exam</strong> — <span>40% (fixed)</span>
+                    </div>
+                    <div style={{ padding: '12px 14px', borderRadius: 8, border: `1px solid ${weightIsComplete ? 'var(--border-color)' : '#fca5a5'}`, background: weightIsComplete ? 'transparent' : 'rgba(239,68,68,0.06)' }}>
+                        <strong>Total allocated:</strong> {weightSummary.totalAllocated.toFixed(1)}% / 100%
+                        {!weightIsComplete && (
+                            <p style={{ margin: '8px 0 0', color: '#dc2626', fontSize: '0.875rem' }}>
+                                Complete 100% weightage (30% continuous + 30% mid + 40% final) — students are not eligible for promotion until this is done.
+                            </p>
+                        )}
+                    </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    {weightSummary.continuous.map(row => (
+                        row.remaining > 0 ? (
+                            <button key={row.category} type="button" className="btn-primary" onClick={() => openAddAssessment(row.category)}>
+                                <PlusIcon /> Add {row.label}
+                            </button>
+                        ) : (
+                            <span key={row.category} className="field-hint" style={{ alignSelf: 'center' }}>
+                                {row.label} cap reached ({row.cap}%)
+                            </span>
+                        )
+                    ))}
+                </div>
+            </div>
+
+            <div className="form-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+                    <div>
+                        <h3 style={{ margin: 0 }}>Step 3 — Enter Marks</h3>
+                        <p style={{ color: 'var(--text-secondary)', margin: '8px 0 0 0' }}>
+                            Quizzes, assignments, and presentations you added in Step 2, plus Mid and Final exams.
+                            Enter marks for each enrolled student separately.
+                        </p>
+                    </div>
+                    {selectedSection && (
+                        <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => handleSubmitFinal(selectedSection.offering_id || selectedSection.section_id)}
+                            disabled={!weightIsComplete}
+                            title={!weightIsComplete ? 'Complete 100% assessment weightage before submitting final marks' : ''}
+                        >
+                            Submit Final Marks
+                        </button>
+                    )}
+                </div>
+                <TableSearchBar search={search} onSearchChange={(v) => { setSearch(v); setPage(1); }} placeholder="Search assessment..." />
                 <div className="data-table-wrapper">
                     <table className="data-table">
-                        <thead><tr><th>Sr#</th><th>Exam</th><th>Course</th><th>Type</th><th>Total Marks</th><th>Action</th></tr></thead>
+                        <thead><tr><th>Sr#</th><th>Assessment</th><th>Category</th><th>Weight %</th><th>Total Marks</th><th>Actions</th></tr></thead>
                         <tbody>
-                            {paginated.length === 0 ? <EmptyRow colSpan={6} icon={<FileIcon />} title="No examinations" /> : paginated.map((item, i) => (
-                                <tr key={i}>
-                                    <td>{(page-1)*pageSize+i+1}</td><td>{item.exam_name}</td><td>{item.course_code || '—'}</td><td>{item.exam_type_name || '—'}</td><td>{item.total_marks}</td>
-                                    <td><button className="action-btn view-btn" onClick={() => openMarks(item)}>Enter Marks</button></td>
+                            {paginated.length === 0 ? (
+                                <EmptyRow colSpan={6} icon={<FileIcon />} title="Add assessments in Step 2, then enter marks here" />
+                            ) : paginated.map((item, i) => (
+                                <tr key={item.exam_id || i}>
+                                    <td>{(page - 1) * pageSize + i + 1}</td>
+                                    <td>{item.exam_name}</td>
+                                    <td>{CATEGORY_LABELS[item.assessment_category] || item.exam_type_name || '—'}</td>
+                                    <td>
+                                        {item.assessment_category === 'mid_term' ? '30 (fixed)'
+                                            : item.assessment_category === 'final' ? '40 (fixed)'
+                                            : `${item.weight_percentage}%`}
+                                    </td>
+                                    <td>{item.total_marks}</td>
+                                    <td style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                        {canAdjustWeight(item) && (
+                                            <button type="button" className="action-btn" onClick={() => openWeightEdit(item)}>Edit Weight</button>
+                                        )}
+                                        <button className="action-btn view-btn" onClick={() => openMarks(item)}>
+                                            Enter Marks
+                                        </button>
+                                    </td>
                                 </tr>
                             ))}
                         </tbody>
@@ -603,10 +829,14 @@ export const TeacherExaminationsPage = () => {
                 </div>
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
             </div>
+            </>
+            )}
+            </>
+            )}
 
             <ModalPortal isOpen={showMarksModal && !!selectedExam} render={() => (
                 <div className="modal-overlay" onClick={() => setShowMarksModal(false)}>
-                    <div className="glass-modal" style={{ maxWidth: '650px', width: '90%' }}>
+                    <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '650px', width: '90%' }}>
                         <div className="modal-header">
                             <h3>Enter Marks — {selectedExam.exam_name}</h3>
                             <button className="close-btn" onClick={() => setShowMarksModal(false)}><XIcon /></button>
@@ -622,7 +852,9 @@ export const TeacherExaminationsPage = () => {
                             <table className="data-table">
                                 <thead><tr><th>Reg #</th><th>Student</th><th>Obtained Marks</th><th>Request Edit</th></tr></thead>
                                 <tbody>
-                                    {students.map(s => {
+                                    {students.length === 0 ? (
+                                        <tr><td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>No enrolled students found for this course.</td></tr>
+                                    ) : students.map(s => {
                                         const canEdit = studentEditMap[s.student_id] ?? examNaturallyEditable;
                                         return (
                                         <tr key={s.student_id}>
@@ -635,7 +867,11 @@ export const TeacherExaminationsPage = () => {
                                                     style={{ maxWidth: '100px' }}
                                                     value={marksForm[s.student_id] ?? ''}
                                                     onChange={e => setMarksForm({ ...marksForm, [s.student_id]: e.target.value })}
-                                                    placeholder="Absent if empty"
+                                                    onClick={e => e.stopPropagation()}
+                                                    min={0}
+                                                    max={selectedExam?.total_marks || 100}
+                                                    step="0.01"
+                                                    placeholder="Marks"
                                                     disabled={!canEdit}
                                                 />
                                             </td>
@@ -663,38 +899,21 @@ export const TeacherExaminationsPage = () => {
                 </div>
             )} />
 
-            <ModalPortal isOpen={showContinuousModal} render={() => (
+            <ModalPortal isOpen={showContinuousModal} render={() => {
+                const catRow = categorySummary(continuousForm.assessment_category);
+                const maxWeight = catRow ? Math.min(catRow.cap, catRow.remaining) : 10;
+                return (
                     <div className="modal-overlay" onClick={() => setShowContinuousModal(false)}>
                         <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 480 }}>
                             <div className="modal-header">
-                                <h3>Add Continuous Assessment</h3>
+                                <h3>Add {CATEGORY_LABELS[continuousForm.assessment_category]}</h3>
                                 <button className="close-btn" onClick={() => setShowContinuousModal(false)}><XIcon /></button>
                             </div>
                             <div className="modal-body">
                                 <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
-                                    Quiz, assignment, and presentation each max 10% (30% continuous total). Mid 30% and Final 40% are fixed.
+                                    Course: <strong>{selectedSection?.course_code || '—'}</strong>.
+                                    {catRow && <> Up to <strong>{maxWeight.toFixed(1)}%</strong> remaining for {catRow.label.toLowerCase()} (max {catRow.cap}% total).</>}
                                 </p>
-                                <div className="field-group">
-                                    <label className="field-label">Category</label>
-                                    <select className="field-input field-select" value={continuousForm.assessment_category}
-                                        onChange={e => setContinuousForm({ ...continuousForm, assessment_category: e.target.value })}>
-                                        <option value="quiz">Quiz (max 10% total)</option>
-                                        <option value="assignment">Assignment (max 10% total)</option>
-                                        <option value="presentation">Presentation / Project (max 10% total)</option>
-                                    </select>
-                                </div>
-                                <div className="field-group">
-                                    <label className="field-label">Course</label>
-                                    <select className="field-input field-select" value={continuousForm.offering_id}
-                                        onChange={e => setContinuousForm({ ...continuousForm, offering_id: e.target.value })}>
-                                        <option value="">Select course</option>
-                                        {activeSections.map(s => (
-                                            <option key={s.offering_id || s.section_id} value={s.offering_id || s.section_id}>
-                                                {s.course_code}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
                                 <div className="field-group">
                                     <label className="field-label">Assessment Name</label>
                                     <input className="field-input" placeholder="e.g. Quiz 2, Assignment 3"
@@ -704,7 +923,7 @@ export const TeacherExaminationsPage = () => {
                                 <div className="two-column-grid">
                                     <div className="field-group">
                                         <label className="field-label">Weight (% of final)</label>
-                                        <input type="number" className="field-input" min={1} max={10} step={0.5}
+                                        <input type="number" className="field-input" min={0.5} max={maxWeight} step={0.5}
                                             value={continuousForm.weight_percentage}
                                             onChange={e => setContinuousForm({ ...continuousForm, weight_percentage: e.target.value })} />
                                     </div>
@@ -719,12 +938,52 @@ export const TeacherExaminationsPage = () => {
                             <div className="modal-footer">
                                 <button className="btn-secondary" onClick={() => setShowContinuousModal(false)}>Cancel</button>
                                 <button className="btn-primary" onClick={submitContinuousAssessment} disabled={creatingContinuous}>
-                                    {creatingContinuous ? 'Creating...' : 'Create'}
+                                    {creatingContinuous ? 'Creating...' : 'Add Assessment'}
                                 </button>
                             </div>
                         </div>
                     </div>
-            )} />
+                );
+            }} />
+
+            <ModalPortal isOpen={!!weightEditModal} render={() => {
+                const catRow = categorySummary(weightEditModal?.assessment_category);
+                const currentWeight = parseFloat(weightEditModal?.weight_percentage || 0) || 0;
+                const maxWeight = catRow ? Math.min(catRow.cap, catRow.remaining + currentWeight) : 10;
+                return (
+                <div className="modal-overlay" onClick={() => setWeightEditModal(null)}>
+                    <div className="glass-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 420 }}>
+                        <div className="modal-header">
+                            <h3>Edit Weight — {weightEditModal.exam_name}</h3>
+                            <button className="close-btn" onClick={() => setWeightEditModal(null)}><XIcon /></button>
+                        </div>
+                        <div className="modal-body">
+                            <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
+                                {CATEGORY_LABELS[weightEditModal.assessment_category]} — max {maxWeight.toFixed(1)}% for this item (category cap {catRow?.cap ?? 10}%).
+                            </p>
+                            <div className="field-group">
+                                <label className="field-label">Weight (% of final grade)</label>
+                                <input
+                                    type="number"
+                                    className="field-input"
+                                    min={0.5}
+                                    max={maxWeight}
+                                    step={0.5}
+                                    value={weightEditModal.weight_percentage}
+                                    onChange={e => setWeightEditModal({ ...weightEditModal, weight_percentage: e.target.value })}
+                                />
+                            </div>
+                        </div>
+                        <div className="modal-footer">
+                            <button className="btn-secondary" onClick={() => setWeightEditModal(null)}>Cancel</button>
+                            <button className="btn-primary" onClick={saveWeightEdit} disabled={savingWeight}>
+                                {savingWeight ? 'Saving...' : 'Save Weight'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                );
+            }} />
 
             <ModalPortal isOpen={!!editRequestModal} render={() => (
                 <div className="modal-overlay" onClick={() => setEditRequestModal(null)}>
@@ -897,7 +1156,7 @@ export const TeacherAnnouncementsPage = () => {
     const [targets, setTargets] = useState([]);
     const [loading, setLoading] = useState(true);
     const [showModal, setShowModal] = useState(false);
-    const [form, setForm] = useState({ title: '', content: '', announcement_type: 'academic', target_audience_option: 'students' });
+    const [form, setForm] = useState({ title: '', content: '', announcement_type: 'academic', target_audience_option: '' });
 
     const load = () => listAnnouncements(token).then(d => setItems(normalizeList(d)));
     useEffect(() => {
@@ -905,16 +1164,34 @@ export const TeacherAnnouncementsPage = () => {
         Promise.all([load(), getAnnouncementTargetOptions(token).then(setTargets).catch(() => [])]).finally(() => setLoading(false));
     }, [token]);
 
+    const openCreateModal = () => {
+        if (targets.length === 0) {
+            alert('No active enrolled courses available. Announcements can only be sent to courses that are active and not yet completed.');
+            return;
+        }
+        setForm({
+            title: '',
+            content: '',
+            announcement_type: 'academic',
+            target_audience_option: targets[0]?.value || '',
+        });
+        setShowModal(true);
+    };
+
     const handleCreate = async () => {
         if (!form.title.trim() || !form.content.trim()) {
             alert('Title and content are required.');
+            return;
+        }
+        if (!form.target_audience_option || !form.target_audience_option.startsWith('offering_')) {
+            alert('Select the course whose enrolled students should receive this announcement.');
             return;
         }
         try {
             await createAnnouncement(form, token);
             showToast('Announcement published');
             setShowModal(false);
-            setForm({ title: '', content: '', announcement_type: 'academic', target_audience_option: 'students' });
+            setForm({ title: '', content: '', announcement_type: 'academic', target_audience_option: '' });
             load();
         } catch (e) {
             alert(e.response?.data?.error || 'Failed to create announcement');
@@ -927,15 +1204,29 @@ export const TeacherAnnouncementsPage = () => {
             {Toast}
             <PageHeader breadcrumb="DASHBOARD > ANNOUNCEMENTS" title="Announcements" />
             <div className="form-card">
+                <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
+                    Publish announcements only to students enrolled in your active, not-yet-completed courses.
+                </p>
                 <div className="table-toolbar">
-                    <button className="btn-add" onClick={() => setShowModal(true)}><PlusIcon /> New Announcement</button>
+                    <button className="btn-add" onClick={openCreateModal} disabled={targets.length === 0}>
+                        <PlusIcon /> New Announcement
+                    </button>
                 </div>
+                {targets.length === 0 && (
+                    <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>No eligible courses — completed or locked courses cannot receive new announcements.</p>
+                )}
                 <div className="data-table-wrapper">
                     <table className="data-table">
-                        <thead><tr><th>Sr#</th><th>Title</th><th>Type</th><th>Date</th></tr></thead>
+                        <thead><tr><th>Sr#</th><th>Title</th><th>Course</th><th>Type</th><th>Date</th></tr></thead>
                         <tbody>
-                            {items.length === 0 ? <EmptyRow colSpan={4} title="No announcements" /> : items.map((item, i) => (
-                                <tr key={item.announcement_id || i}><td>{i + 1}</td><td>{item.title}</td><td>{item.announcement_type}</td><td>{formatDate(item.published_date || item.created_at)}</td></tr>
+                            {items.length === 0 ? <EmptyRow colSpan={5} title="No announcements" /> : items.map((item, i) => (
+                                <tr key={item.announcement_id || i}>
+                                    <td>{i + 1}</td>
+                                    <td>{item.title}</td>
+                                    <td>{item.target_course_code || '—'}</td>
+                                    <td>{item.announcement_type}</td>
+                                    <td>{formatDate(item.published_date || item.created_at)}</td>
+                                </tr>
                             ))}
                         </tbody>
                     </table>
@@ -953,9 +1244,11 @@ export const TeacherAnnouncementsPage = () => {
                                     <option value="general">General</option>
                                 </select>
                             </div>
-                            <div className="field-group"><label className="field-label">Target Audience</label>
+                            <div className="field-group">
+                                <label className="field-label">Course <span className="required">*</span></label>
                                 <select className="field-input field-select" value={form.target_audience_option} onChange={e => setForm({ ...form, target_audience_option: e.target.value })}>
-                                    {(targets.length ? targets : [{ value: 'students', label: 'All Students' }]).map(t => (
+                                    <option value="">Select enrolled course</option>
+                                    {targets.map(t => (
                                         <option key={t.value} value={t.value}>{t.label}</option>
                                     ))}
                                 </select>

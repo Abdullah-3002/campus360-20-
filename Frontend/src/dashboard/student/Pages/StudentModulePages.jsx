@@ -106,7 +106,7 @@ export const MyEnrollmentsPage = () => {
                         <thead><tr><th>Sr#</th><th>Course</th><th>Title</th><th>Type</th><th>Teacher</th><th>Semester</th><th>Status</th></tr></thead>
                         <tbody>
                             {paginated.length === 0 ? <EmptyRow colSpan={7} icon={<BookIcon size={20} />} title="No enrollments" /> : paginated.map((item, i) => (
-                                <tr key={item.registration_id || i}><td>{(page-1)*pageSize+i+1}</td><td>{item.course_code || '—'}</td><td>{item.course_name || '—'}</td><td>{item.registration_type_display || item.registration_type || 'Regular'}</td><td>{item.faculty_name || '—'}</td><td>{item.semester_name || '—'}</td><td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || 'ENROLLED'}</span></td></tr>
+                                <tr key={item.registration_id || i}><td>{(page-1)*pageSize+i+1}</td><td>{item.course_code || '—'}</td><td>{item.course_name || '—'}</td><td>{item.registration_type_display || item.registration_type || 'Regular'}</td><td>{item.faculty_name || '—'}</td><td>{item.curriculum_semester != null ? `Semester ${item.curriculum_semester}` : '—'}</td><td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || 'ENROLLED'}</span></td></tr>
                             ))}
                         </tbody>
                     </table>
@@ -183,9 +183,28 @@ export const MyGradesPage = () => {
 export const MyAttendancePage = () => {
     const { token } = useAuth();
     const [summaries, setSummaries] = useState([]);
-    const [enrollments, setEnrollments] = useState([]);
-    const [selectedCourse, setSelectedCourse] = useState('');
+    const [courseOptions, setCourseOptions] = useState([]);
+    const [selectedOffering, setSelectedOffering] = useState('');
     const [loading, setLoading] = useState(true);
+
+    const buildCourseOptions = (enrollmentData) => {
+        const regs = normalizeList(enrollmentData).flatMap(e =>
+            (e.course_registrations || [])
+                .filter(r => r.status === 'registered' && r.offering)
+                .map(r => ({
+                    offering_id: r.offering,
+                    course_code: r.course_code,
+                    course_name: r.course_name,
+                    semester_name: e.semester_name,
+                }))
+        );
+        const seen = new Set();
+        return regs.filter(r => {
+            if (seen.has(r.offering_id)) return false;
+            seen.add(r.offering_id);
+            return true;
+        });
+    };
 
     useEffect(() => {
         if (!token) return;
@@ -195,30 +214,30 @@ export const MyAttendancePage = () => {
         ]).then(([att, en]) => {
             const list = Array.isArray(att) ? att : (att ? [att] : []);
             setSummaries(list);
-            const flat = normalizeList(en).flatMap(e => (e.course_registrations || []).map(r => ({ ...r, semester_name: e.semester_name })));
-            setEnrollments(flat);
-            if (flat.length > 0) setSelectedCourse(String(flat[0].course_id || ''));
+            const options = buildCourseOptions(en);
+            setCourseOptions(options);
+            if (options.length > 0) setSelectedOffering(String(options[0].offering_id));
         }).catch(console.error).finally(() => setLoading(false));
     }, [token]);
 
     useEffect(() => {
-        if (!token || !selectedCourse) return;
-        myAttendanceSummary(token, selectedCourse).then(d => {
+        if (!token || !selectedOffering) return;
+        myAttendanceSummary(token, selectedOffering).then(d => {
             setSummaries(Array.isArray(d) ? d : (d ? [d] : []));
         }).catch(console.error);
-    }, [token, selectedCourse]);
+    }, [token, selectedOffering]);
 
     const current = summaries[0] || {};
     if (loading) return <LoadingSpinner />;
     return (
         <div className="page-container fade-in">
             <PageHeader breadcrumb="DASHBOARD > ATTENDANCE" title="My Attendance" />
-            {enrollments.length > 0 && (
+            {courseOptions.length > 0 && (
                 <div className="field-group" style={{ marginBottom: '16px', maxWidth: '320px' }}>
                     <label className="field-label">Select Subject</label>
-                    <select className="field-input field-select" value={selectedCourse} onChange={e => setSelectedCourse(e.target.value)}>
-                        {[...new Map(enrollments.map(e => [e.course_id, e])).values()].map(e => (
-                            <option key={e.course_id} value={e.course_id}>{e.course_code} — {e.course_name}</option>
+                    <select className="field-input field-select" value={selectedOffering} onChange={e => setSelectedOffering(e.target.value)}>
+                        {courseOptions.map(e => (
+                            <option key={e.offering_id} value={e.offering_id}>{e.course_code} — {e.course_name}</option>
                         ))}
                     </select>
                 </div>
@@ -788,7 +807,7 @@ export const MyLeavesPage = () => {
                                     <td>{formatDate(item.start_date)} – {formatDate(item.end_date)}</td>
                                     <td>{item.reason}</td>
                                     <td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase()}</span></td>
-                                    <td>{item.status === 'pending' && <button className="action-btn danger" onClick={() => handleDelete(item.leave_id)}><TrashIcon /></button>}</td>
+                                    <td>{['pending', 'rejected'].includes(item.status) && <button className="action-btn danger" onClick={() => handleDelete(item.leave_id)}><TrashIcon /></button>}</td>
                                 </tr>
                             ))}
                         </tbody>

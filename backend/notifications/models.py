@@ -51,6 +51,7 @@ class Announcement(models.Model):
     TARGET_AUDIENCE_CHOICES = [
         ('all', 'All'), ('students', 'Students'), ('faculty', 'Faculty'),
         ('staff', 'Staff'), ('specific_program', 'Specific Program'),
+        ('course_offering', 'Course Offering'),
     ]
     PRIORITY_CHOICES = [
         ('low', 'Low'), ('normal', 'Normal'), ('high', 'High'), ('urgent', 'Urgent'),
@@ -68,6 +69,10 @@ class Announcement(models.Model):
     target_semester   = models.ForeignKey(
         'academics.Semester', on_delete=models.SET_NULL,
         null=True, blank=True, related_name='announcements'
+    )
+    target_offering   = models.ForeignKey(
+        'academics.CourseOffering', on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='announcements',
     )
     priority          = models.CharField(max_length=20, choices=PRIORITY_CHOICES, default='normal')
     is_active         = models.BooleanField(default=True)

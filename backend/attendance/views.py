@@ -217,8 +217,11 @@ def my_attendance_summary(request):
     except Student.DoesNotExist:
         return Response({'error': 'No student record found.'}, status=status.HTTP_404_NOT_FOUND)
     summaries = StudentAttendanceSummary.objects.select_related('course', 'semester').filter(student=student)
+    offering_id = request.query_params.get('offering')
     course_id = request.query_params.get('course_id')
-    if course_id:
+    if offering_id:
+        summaries = summaries.filter(offering_id=offering_id)
+    elif course_id:
         summaries = summaries.filter(course_id=course_id)
     return Response(StudentAttendanceSummarySerializer(summaries, many=True).data)
 
@@ -345,8 +348,10 @@ def delete_leave(request, leave_id):
         return Response({'error': 'Leave application not found.'}, status=status.HTTP_404_NOT_FOUND)
     if leave.student.user != request.user:
         return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
-    if leave.status != 'pending':
-        return Response({'error': 'Only pending leave applications can be deleted.'}, status=status.HTTP_400_BAD_REQUEST)
+    if leave.status == 'approved':
+        return Response({'error': 'Approved leave applications cannot be deleted.'}, status=status.HTTP_400_BAD_REQUEST)
+    if leave.status not in ('pending', 'rejected'):
+        return Response({'error': 'This leave application cannot be deleted.'}, status=status.HTTP_400_BAD_REQUEST)
     leave.delete()
     return Response({'message': 'Leave application deleted.'})
 

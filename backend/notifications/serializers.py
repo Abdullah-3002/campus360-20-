@@ -23,6 +23,12 @@ class AnnouncementSerializer(serializers.ModelSerializer):
     target_program_name = serializers.CharField(
         source='target_program.program_name', read_only=True
     )
+    target_course_code = serializers.CharField(
+        source='target_offering.course.course_code', read_only=True,
+    )
+    target_course_name = serializers.CharField(
+        source='target_offering.course.course_name', read_only=True,
+    )
 
     class Meta:
         model = Announcement

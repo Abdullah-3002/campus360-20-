@@ -3,7 +3,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.utils import timezone
-from django.db.models import Sum
+from django.db.models import Sum, Prefetch
 from accounts.permissions import IsAdmin, IsStudent, require_permission
 from academics.models import Semester, CourseOffering, ProgramCourse
 from academics.display_utils import offering_teacher_name
@@ -30,7 +30,15 @@ def my_enrollments(request):
         student = Student.objects.get(user=request.user)
     except Student.DoesNotExist:
         return Response({'error': 'No student record found.'}, status=status.HTTP_404_NOT_FOUND)
-    enrollments = Enrollment.objects.select_related('semester').filter(student=student)
+    enrollments = Enrollment.objects.select_related('semester').prefetch_related(
+        Prefetch(
+            'course_registrations',
+            queryset=CourseRegistration.objects.select_related(
+                'course', 'student', 'student__program', 'offering', 'offering__faculty__user',
+                'enrollment__semester',
+            ),
+        ),
+    ).filter(student=student)
     return Response({
         'enrollments': EnrollmentSerializer(enrollments, many=True).data,
     })

@@ -118,17 +118,28 @@ const LoginPage = () => {
             }
 
             // Actual API login
-            const data = await loginUser(formData.email, formData.password);
+            const data = await loginUser(formData.email.trim(), formData.password);
             if (login) login(data.user, data.token);
             navigate(loginRedirectPath(data.user.user_type, location.state?.from));
             return;
             
         } catch (error) {
-            if (error.response && error.response.status === 401) {
-                setApiError('Invalid email or password. Please try again.');
+            const data = error.response?.data;
+            const nonField = data?.non_field_errors?.[0];
+            const invalidCreds =
+                error.response?.status === 401 ||
+                (error.response?.status === 400 &&
+                    (nonField?.toLowerCase().includes('invalid') ||
+                        nonField?.toLowerCase().includes('password') ||
+                        nonField?.toLowerCase().includes('disabled')));
+
+            if (invalidCreds) {
+                const msg = typeof nonField === 'string' ? nonField : 'Invalid email or password. Please try again.';
+                setApiError(msg);
                 setErrors(prev => ({ ...prev, password: 'Invalid credentials' }));
-            } else if (error.response && error.response.data) {
-                setApiError(error.response.data.message || 'Login failed. Please try again.');
+            } else if (data) {
+                const fieldMsg = data.email?.[0] || data.password?.[0];
+                setApiError(data.message || fieldMsg || nonField || 'Login failed. Please try again.');
             } else {
                 setApiError('Cannot connect to server. Please make sure the server is running.');
             }

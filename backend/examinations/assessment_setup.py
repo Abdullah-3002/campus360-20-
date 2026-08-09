@@ -170,3 +170,64 @@ def get_semester_assessment_status(semester_id) -> dict:
         'expected_exams_per_offering': exam_type_count,
         'offerings': offering_rows,
     }
+
+
+CONTINUOUS_CATEGORIES = ('quiz', 'assignment', 'presentation')
+REQUIRED_TOTAL_WEIGHT = Decimal('100')
+FIXED_MID_WEIGHT = Decimal('30')
+FIXED_FINAL_WEIGHT = Decimal('40')
+
+
+def get_promotion_relevant_examinations(offering):
+    """Assessments included in the 100% course weight structure."""
+    from django.db.models import Q
+
+    return Examination.objects.filter(offering=offering).filter(
+        Q(assessment_category__in=['mid_term', 'final'])
+        | Q(
+            assessment_category__in=CONTINUOUS_CATEGORIES,
+            weight_percentage__isnull=False,
+            weight_percentage__gt=0,
+        )
+    )
+
+
+def get_offering_weight_allocation_status(offering) -> dict:
+    """Whether teacher allocated the full 100% (30 continuous + 30 mid + 40 final)."""
+    exams = Examination.objects.filter(offering=offering)
+    continuous_used = Decimal('0')
+    for cat in CONTINUOUS_CATEGORIES:
+        for exam in exams.filter(assessment_category=cat):
+            if exam.weight_percentage is not None:
+                continuous_used += Decimal(str(exam.weight_percentage))
+
+    mid_w = Decimal('0')
+    final_w = Decimal('0')
+    has_mid = exams.filter(assessment_category='mid_term').exists()
+    has_final = exams.filter(assessment_category='final').exists()
+    mid_exam = exams.filter(assessment_category='mid_term').first()
+    final_exam = exams.filter(assessment_category='final').first()
+    if mid_exam and mid_exam.weight_percentage is not None:
+        mid_w = Decimal(str(mid_exam.weight_percentage))
+    if final_exam and final_exam.weight_percentage is not None:
+        final_w = Decimal(str(final_exam.weight_percentage))
+
+    total = continuous_used + mid_w + final_w
+    weight_complete = (
+        has_mid
+        and has_final
+        and total == REQUIRED_TOTAL_WEIGHT
+        and mid_w == FIXED_MID_WEIGHT
+        and final_w == FIXED_FINAL_WEIGHT
+    )
+    return {
+        'total_allocated': float(total),
+        'required_total': float(REQUIRED_TOTAL_WEIGHT),
+        'continuous_allocated': float(continuous_used),
+        'continuous_required': 30.0,
+        'mid_allocated': float(mid_w),
+        'final_allocated': float(final_w),
+        'has_mid_term': has_mid,
+        'has_final_term': has_final,
+        'weight_complete': weight_complete,
+    }

@@ -5,7 +5,9 @@ from django.utils import timezone
 from accounts.tests.base import Campus360APITestCase, make_user, grant_permissions
 from academics.models import Department, DegreeProgram, Semester, Course, CourseOffering
 from faculty.models import Designation, Faculty
-from examinations.models import ExamType, Examination
+from students.models import Student
+from enrollments.models import CourseRegistration, Enrollment
+from examinations.models import ExamType, Examination, Marks
 
 
 class MarksPermissionAPITests(Campus360APITestCase):
@@ -15,9 +17,9 @@ class MarksPermissionAPITests(Campus360APITestCase):
             department=dept, program_name='BS CS', program_code='BSCS',
             degree_level='BS', duration_years=4, total_semesters=8, total_credit_hours=130,
         )
-        semester = Semester.objects.create(
+        self.semester = Semester.objects.create(
             semester_name='Fall 2025', academic_year=2025, semester_type='fall',
-            start_date=timezone.now().date(), end_date=timezone.now().date(),
+            start_date=timezone.now().date(), end_date=timezone.now().date() + timezone.timedelta(days=120),
         )
         course = Course.objects.create(
             department=dept, course_code='CS101', course_name='Intro', credit_hours=3, course_type='core',
@@ -31,13 +33,13 @@ class MarksPermissionAPITests(Campus360APITestCase):
             employment_type='permanent',
         )
         offering = CourseOffering.objects.create(
-            course=course, semester=semester, faculty=faculty,
+            course=course, semester=self.semester, faculty=faculty,
         )
         exam_type = ExamType.objects.create(
             type_name='Quiz 1', weightage_percentage=10, marks_period='pre_mid',
         )
         self.exam = Examination.objects.create(
-            course=course, semester=semester, offering=offering, exam_type=exam_type,
+            course=course, semester=self.semester, offering=offering, exam_type=exam_type,
             exam_name='Quiz 1', total_marks=10, passing_marks=4,
         )
         self.view_only_teacher = teacher_user
@@ -50,6 +52,27 @@ class MarksPermissionAPITests(Campus360APITestCase):
             employee_code='FAC-002', qualification='MS', joining_date=timezone.now().date(),
             employment_type='permanent',
         )
+        self.enter_offering = CourseOffering.objects.create(
+            course=course, semester=self.semester, faculty=enter_faculty,
+        )
+        self.enter_exam = Examination.objects.create(
+            course=course, semester=self.semester, offering=self.enter_offering, exam_type=exam_type,
+            exam_name='Quiz 1', assessment_category='quiz', weight_percentage=10,
+            total_marks=10, passing_marks=4,
+        )
+        student_user = make_user('student@test.edu', 'student1', 'student')
+        self.student = Student.objects.create(
+            user=student_user, program=program, registration_number='REG-001',
+            batch_year=2025, current_semester=1, admission_date=timezone.now().date(),
+        )
+        enrollment = Enrollment.objects.create(student=self.student, semester=self.semester)
+        self.registration = CourseRegistration.objects.create(
+            enrollment=enrollment,
+            course=course,
+            offering=self.enter_offering,
+            student=self.student,
+            status='registered',
+        )
 
     def test_view_only_teacher_cannot_enter_marks(self):
         self.auth_as(self.view_only_teacher)
@@ -59,3 +82,48 @@ class MarksPermissionAPITests(Campus360APITestCase):
             format='json',
         )
         self.assertEqual(response.status_code, 403)
+
+    def test_teacher_can_enter_marks_with_registration(self):
+        self.auth_as(self.enter_teacher)
+        response = self.client.post(
+            f'/api/examinations/{self.enter_exam.exam_id}/marks/enter/',
+            {'marks': [{'student': self.student.student_id, 'obtained_marks': 8, 'is_absent': False}]},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(len(response.data['created']), 1)
+        mark = Marks.objects.get(exam=self.enter_exam, student=self.student)
+        self.assertEqual(float(mark.obtained_marks), 8.0)
+        self.assertEqual(mark.registration_id, self.registration.registration_id)
+
+    def test_teacher_can_update_existing_marks(self):
+        Marks.objects.create(
+            exam=self.enter_exam,
+            student=self.student,
+            registration=self.registration,
+            obtained_marks=5,
+            entered_by=self.enter_offering.faculty,
+        )
+        self.auth_as(self.enter_teacher)
+        response = self.client.post(
+            f'/api/examinations/{self.enter_exam.exam_id}/marks/enter/',
+            {'marks': [{'student': self.student.student_id, 'obtained_marks': 9, 'is_absent': False}]},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        mark = Marks.objects.get(exam=self.enter_exam, student=self.student)
+        self.assertEqual(float(mark.obtained_marks), 9.0)
+        self.assertEqual(Marks.objects.filter(exam=self.enter_exam, student=self.student).count(), 1)
+
+    def test_teacher_list_exams_requires_offering(self):
+        self.auth_as(self.enter_teacher)
+        response = self.client.get('/api/examinations/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, [])
+
+    def test_teacher_list_exams_scoped_to_offering(self):
+        self.auth_as(self.enter_teacher)
+        response = self.client.get(f'/api/examinations/?offering={self.enter_offering.offering_id}')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]['exam_id'], self.enter_exam.exam_id)

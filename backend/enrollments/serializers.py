@@ -8,6 +8,8 @@ class CourseRegistrationSerializer(serializers.ModelSerializer):
     course_name   = serializers.CharField(source='course.course_name', read_only=True)
     faculty_name  = serializers.SerializerMethodField()
     semester_name = serializers.CharField(source='enrollment.semester.semester_name', read_only=True)
+    academic_term = serializers.CharField(source='enrollment.semester.semester_name', read_only=True)
+    curriculum_semester = serializers.SerializerMethodField()
     credit_hours  = serializers.IntegerField(source='course.credit_hours', read_only=True)
     registration_type_display = serializers.CharField(source='get_registration_type_display', read_only=True)
 
@@ -19,6 +21,14 @@ class CourseRegistrationSerializer(serializers.ModelSerializer):
     def get_faculty_name(self, obj):
         from academics.display_utils import offering_teacher_name
         return offering_teacher_name(obj.offering, default='—') if obj.offering_id else '—'
+
+    def get_curriculum_semester(self, obj):
+        from academics.models import ProgramCourse
+        sem_num = ProgramCourse.objects.filter(
+            program=obj.student.program_id,
+            course=obj.course_id,
+        ).order_by('semester_number').values_list('semester_number', flat=True).first()
+        return sem_num or obj.student.current_semester
 
 
 class EnrollmentSerializer(serializers.ModelSerializer):

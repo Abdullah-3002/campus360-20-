@@ -58,14 +58,22 @@ const TeacherDashboardHomePage = ({ onNavigate }) => {
                 ))}
             </div>
 
-            {warnings && ((warnings.pending_final_grades || []).length > 0 || (warnings.blocking_promotion || []).length > 0) && (
+            {warnings && ((warnings.pending_final_grades || []).length > 0 || (warnings.blocking_promotion || []).length > 0 || (warnings.incomplete_weight_allocations || []).length > 0) && (
                 <div className="form-card fade-up" style={{ marginBottom: 20 }}>
-                    <h3 className="section-title" style={{ marginBottom: 12, color: '#b45309' }}>Pending Final Grades</h3>
+                    <h3 className="section-title" style={{ marginBottom: 12, color: '#b45309' }}>Academic Workflow Alerts</h3>
+                    {(warnings.incomplete_weight_allocations || []).map(w => (
+                        <div key={`weight-${w.offering_id}`} style={{ padding: 12, marginBottom: 8, background: '#fef2f2', borderRadius: 8, border: '1px solid #fca5a5' }}>
+                            <p style={{ margin: 0, fontWeight: 600, color: '#dc2626' }}>{w.course_code} — {w.course_name}</p>
+                            <p style={{ margin: '4px 0 0', fontSize: '0.875rem' }}>{w.message}</p>
+                        </div>
+                    ))}
                     {(warnings.pending_final_grades || []).map(w => (
                         <div key={w.offering_id} style={{ padding: 12, marginBottom: 8, background: '#fffbeb', borderRadius: 8, border: '1px solid #fcd34d' }}>
                             <p style={{ margin: 0, fontWeight: 600 }}>{w.course_code} — {w.course_name}</p>
-                            <p style={{ margin: '4px 0 0', fontSize: '0.875rem' }}>Students waiting: {w.students_waiting}</p>
-                            <p style={{ margin: '4px 0 0', fontSize: '0.875rem', color: 'var(--text-secondary)' }}>Action required: Submit remaining final grades.</p>
+                            <p style={{ margin: '4px 0 0', fontSize: '0.875rem' }}>Students waiting for grades: {w.students_waiting}</p>
+                            {!w.weight_complete && (
+                                <p style={{ margin: '4px 0 0', fontSize: '0.875rem', color: '#dc2626' }}>Complete 100% assessment weightage first.</p>
+                            )}
                         </div>
                     ))}
                     {(warnings.blocking_promotion || []).map(w => (

@@ -11,6 +11,7 @@ import { ClipboardIcon, FileIcon } from '../../Icons';
 const STATUS_CLASS = {
     ready_for_promotion: 'active',
     in_progress: 'pending',
+    not_eligible: 'inactive',
     no_students: 'inactive',
 };
 
@@ -113,7 +114,7 @@ const AcademicProgressPage = () => {
                             <ClipboardIcon size={20} /> Section A — Semester Progress
                         </h3>
                         <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem', marginTop: 4 }}>
-                            Regular curriculum courses only. Repeat courses do not affect promotion readiness.
+                            Regular curriculum courses only. Promotion requires 100% assessment weightage per course and all marks submitted — not finals alone.
                         </p>
                     </div>
                     <span className={getStatusBadgeClass(STATUS_CLASS[sp.status] || 'pending')}>
@@ -135,7 +136,12 @@ const AcademicProgressPage = () => {
                         <ul style={{ margin: '8px 0 0', paddingLeft: 20 }}>
                             {sp.pending_courses.map(c => (
                                 <li key={c.offering_id}>
-                                    {c.course_code} — {c.course_name} · Teacher: {c.teacher_name} · {c.pending_students} student(s) waiting
+                                    {c.course_code} — {c.course_name} · Teacher: {c.teacher_name}
+                                    {c.weight_complete === false && (
+                                        <> · Weight: {c.weight_allocated ?? 0}% / 100%</>
+                                    )}
+                                    {c.pending_students > 0 && <> · {c.pending_students} student(s) awaiting grades</>}
+                                    {c.promotion_block_reason && <> — {c.promotion_block_reason}</>}
                                 </li>
                             ))}
                         </ul>
@@ -148,21 +154,23 @@ const AcademicProgressPage = () => {
                             <tr>
                                 <th>Course</th>
                                 <th>Teacher</th>
+                                <th>Weight</th>
                                 <th>Graded</th>
                                 <th>Status</th>
                             </tr>
                         </thead>
                         <tbody>
                             {(sp.courses || []).length === 0 ? (
-                                <tr><td colSpan={4} className="empty-row">No regular course registrations for this semester</td></tr>
+                                <tr><td colSpan={5} className="empty-row">No regular course registrations for this semester</td></tr>
                             ) : sp.courses.map(c => (
                                 <tr key={c.offering_id}>
                                     <td><strong>{c.course_code}</strong> — {c.course_name}</td>
                                     <td>{c.teacher_name}</td>
+                                    <td>{c.weight_complete ? '100%' : `${c.weight_allocated ?? 0}%`}</td>
                                     <td>{c.graded_students} / {c.total_students}</td>
                                     <td>
-                                        <span className={getStatusBadgeClass(c.is_complete ? 'active' : 'pending')}>
-                                            {c.is_complete ? 'COMPLETED' : 'PENDING'}
+                                        <span className={getStatusBadgeClass(c.is_complete ? 'active' : (c.weight_complete === false ? 'inactive' : 'pending'))}>
+                                            {c.is_complete ? 'COMPLETED' : (c.weight_complete === false ? 'WEIGHT INCOMPLETE' : 'PENDING')}
                                         </span>
                                     </td>
                                 </tr>

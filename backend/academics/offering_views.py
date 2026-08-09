@@ -169,6 +169,14 @@ def get_my_offerings(request):
         except (TypeError, ValueError):
             pass
 
+    if request.query_params.get('marks_eligible') == '1':
+        rows = [
+            r for r in rows
+            if r.get('offering_id')
+            and r.get('is_active', True)
+            and not r.get('marks_locked', False)
+        ]
+
     return Response(rows)
 
 
@@ -211,8 +219,26 @@ def submit_final_marks(request, offering_id):
         if not offering.faculty_id or offering.faculty.user_id != request.user.user_id:
             return Response({'error': 'You can only submit marks for your own courses.'}, status=status.HTTP_403_FORBIDDEN)
 
-    from examinations.models import Examination, Marks, CourseRegistration, OfferingMarksEditRequest
+    from examinations.models import Marks, CourseRegistration, OfferingMarksEditRequest
     from examinations.views import _compute_offering_final_grades
+    from examinations.assessment_setup import (
+        get_offering_weight_allocation_status,
+        get_promotion_relevant_examinations,
+    )
+
+    weight_status = get_offering_weight_allocation_status(offering)
+    if not weight_status['weight_complete']:
+        return Response(
+            {
+                'error': (
+                    f'Assessment weights must total 100% before submitting final marks '
+                    f'(currently {weight_status["total_allocated"]:.0f}%). '
+                    'Complete quiz, assignment, presentation (30%), mid (30%), and final (40%) in Step 2.'
+                ),
+                'weight_status': weight_status,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     grade_stats = _compute_offering_final_grades(offering)
 
@@ -220,7 +246,7 @@ def submit_final_marks(request, offering_id):
         offering=offering, status='registered',
     ).select_related('student')
     missing = []
-    exams = Examination.objects.filter(offering=offering)
+    exams = get_promotion_relevant_examinations(offering)
     for reg in regs:
         for exam in exams:
             if not Marks.objects.filter(exam=exam, student=reg.student).exists():

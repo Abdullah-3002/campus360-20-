@@ -24,15 +24,23 @@ def is_regular_course_for_student(student, course, curriculum_semester=None):
 
 def _offering_completion(offering_id):
     """Return completion stats for an offering's registered students."""
+    from examinations.assessment_setup import get_offering_weight_allocation_status
+
     regs = CourseRegistration.objects.filter(
         offering_id=offering_id,
         status='registered',
     )
     total = regs.count()
+    offering = CourseOffering.objects.select_related(
+        'course', 'faculty__user', 'semester',
+    ).filter(pk=offering_id).first()
+    weight = get_offering_weight_allocation_status(offering) if offering else {
+        'weight_complete': False,
+        'total_allocated': 0,
+        'required_total': 100,
+    }
+
     if total == 0:
-        offering = CourseOffering.objects.select_related(
-            'course', 'faculty__user', 'semester',
-        ).filter(pk=offering_id).first()
         return {
             'offering_id': offering_id,
             'course_code': offering.course.course_code if offering else '',
@@ -43,17 +51,33 @@ def _offering_completion(offering_id):
             'total_students': 0,
             'graded_students': 0,
             'pending_students': 0,
-            'is_complete': True,
-            'status': 'completed',
+            'weight_allocated': weight['total_allocated'],
+            'weight_complete': weight['weight_complete'],
+            'is_complete': weight['weight_complete'],
+            'status': 'weight_incomplete' if not weight['weight_complete'] else 'completed',
+            'promotion_block_reason': (
+                '' if weight['weight_complete']
+                else f'Assessment weights total {weight["total_allocated"]:.0f}% — must be 100% for promotion eligibility.'
+            ),
         }
     graded = FinalGrade.objects.filter(
         registration_id__in=regs.values_list('registration_id', flat=True),
     ).count()
     pending = total - graded
-    offering = CourseOffering.objects.select_related(
-        'course', 'faculty__user', 'semester',
-    ).filter(pk=offering_id).first()
-    is_complete = pending == 0 and (offering.marks_locked if offering else graded == total)
+    grades_ready = pending == 0 and bool(offering and offering.marks_locked)
+    is_complete = weight['weight_complete'] and grades_ready
+    if not weight['weight_complete']:
+        status = 'weight_incomplete'
+        promotion_block_reason = (
+            f'Assessment weights total {weight["total_allocated"]:.0f}% — '
+            'complete Step 2 weightage (100% required) for promotion eligibility.'
+        )
+    elif not grades_ready:
+        status = 'pending'
+        promotion_block_reason = 'Final marks not submitted for all enrolled students.'
+    else:
+        status = 'completed'
+        promotion_block_reason = ''
     return {
         'offering_id': offering_id,
         'course_code': offering.course.course_code if offering else '',
@@ -64,8 +88,11 @@ def _offering_completion(offering_id):
         'total_students': total,
         'graded_students': graded,
         'pending_students': pending,
+        'weight_allocated': weight['total_allocated'],
+        'weight_complete': weight['weight_complete'],
         'is_complete': is_complete,
-        'status': 'completed' if is_complete else 'pending',
+        'status': status,
+        'promotion_block_reason': promotion_block_reason,
     }
 
 
@@ -122,18 +149,25 @@ def get_semester_progress(curriculum_semester, academic_semester=None):
 
     completed = sum(1 for c in courses if c['is_complete'])
     total = len(courses)
+    has_weight_issue = any(
+        c.get('total_students', 0) > 0 and not c.get('weight_complete', True)
+        for c in courses
+    )
     if student_count == 0:
         status = 'no_students'
         label = 'No Students'
     elif total == 0:
         status = 'in_progress'
         label = 'In Progress'
+    elif has_weight_issue:
+        status = 'not_eligible'
+        label = 'Not Eligible for Promotion'
     elif completed == total:
         status = 'ready_for_promotion'
         label = 'Ready for Promotion'
     else:
         status = 'in_progress'
-        label = 'In Progress'
+        label = 'Not Eligible for Promotion'
 
     return {
         'curriculum_semester': curriculum_semester,
@@ -196,10 +230,21 @@ def get_teacher_workflow_warnings(faculty):
 
     pending = []
     blocking = []
+    incomplete_weights = []
     for offering in offerings:
         comp = _offering_completion(offering.offering_id)
         if comp['total_students'] == 0:
             continue
+        if not comp.get('weight_complete', True):
+            incomplete_weights.append({
+                'offering_id': offering.offering_id,
+                'course_code': offering.course.course_code,
+                'course_name': offering.course.course_name,
+                'weight_allocated': comp.get('weight_allocated', 0),
+                'message': comp.get('promotion_block_reason') or (
+                    f'Assessment weights must total 100% (currently {comp.get("weight_allocated", 0):.0f}%).'
+                ),
+            })
         if comp['pending_students'] > 0 or not offering.marks_locked:
             entry = {
                 'offering_id': offering.offering_id,
@@ -207,10 +252,10 @@ def get_teacher_workflow_warnings(faculty):
                 'course_name': offering.course.course_name,
                 'students_waiting': comp['pending_students'],
                 'marks_locked': offering.marks_locked,
+                'weight_complete': comp.get('weight_complete', False),
             }
             pending.append(entry)
 
-            # Check if this offering blocks any curriculum semester promotion
             regs = CourseRegistration.objects.filter(
                 offering=offering,
                 status='registered',
@@ -225,9 +270,9 @@ def get_teacher_workflow_warnings(faculty):
                     blocking.append({
                         **entry,
                         'curriculum_semester': sem,
-                        'message': (
+                        'message': comp.get('promotion_block_reason') or (
                             f'This course is preventing Semester {sem} '
-                            'from becoming Ready for Promotion.'
+                            'from becoming eligible for promotion.'
                         ),
                     })
                     break
@@ -235,6 +280,7 @@ def get_teacher_workflow_warnings(faculty):
     return {
         'pending_final_grades': pending,
         'blocking_promotion': blocking,
+        'incomplete_weight_allocations': incomplete_weights,
     }
 
 

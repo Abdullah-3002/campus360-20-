@@ -26,6 +26,21 @@ from .serializers import (
 )
 
 
+CATEGORY_WEIGHT_CAP = {
+    'quiz': Decimal('10'),
+    'assignment': Decimal('10'),
+    'presentation': Decimal('10'),
+}
+
+
+def _category_weight_used(offering, category: str) -> Decimal:
+    total = Decimal('0')
+    for exam in Examination.objects.filter(offering=offering, assessment_category=category):
+        if exam.weight_percentage is not None:
+            total += Decimal(str(exam.weight_percentage))
+    return total
+
+
 # ── EXAM TYPES ────────────────────────────────────────────────
 
 @api_view(['GET'])
@@ -71,12 +86,60 @@ def create_grade(request):
 )])
 def list_examinations(request):
     exams = Examination.objects.select_related('course', 'semester', 'offering', 'exam_type').all()
+    offering = request.query_params.get('offering', request.query_params.get('section'))
+
+    if request.user.user_type == 'teacher':
+        faculty = _get_faculty(request.user)
+        if not faculty:
+            return Response([])
+        exams = exams.filter(offering__faculty=faculty)
+        if not offering:
+            return Response([])
+        try:
+            owned_offering = CourseOffering.objects.get(offering_id=offering, faculty=faculty)
+        except CourseOffering.DoesNotExist:
+            return Response({'error': 'Course not found or not assigned to you.'}, status=status.HTTP_403_FORBIDDEN)
+        if not owned_offering.is_active or owned_offering.marks_locked:
+            return Response(
+                {'error': 'Marks can only be entered for active, incomplete courses.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        from .assessment_setup import ensure_offering_assessments
+        from .marks_locking import resolve_marks_period, PERIOD_MID_TERM, PERIOD_FINAL
+        ensure_offering_assessments(owned_offering, created_by=request.user)
+        for exam in Examination.objects.filter(offering=owned_offering).select_related('exam_type'):
+            period = resolve_marks_period(exam.exam_type)
+            updates = {}
+            if period == PERIOD_MID_TERM:
+                if exam.assessment_category != 'mid_term':
+                    updates['assessment_category'] = 'mid_term'
+                if exam.weight_percentage != Decimal('30'):
+                    updates['weight_percentage'] = Decimal('30')
+            elif period == PERIOD_FINAL:
+                if exam.assessment_category != 'final':
+                    updates['assessment_category'] = 'final'
+                if exam.weight_percentage != Decimal('40'):
+                    updates['weight_percentage'] = Decimal('40')
+            if updates:
+                for field, value in updates.items():
+                    setattr(exam, field, value)
+                exam.save(update_fields=list(updates.keys()))
+
     semester = request.query_params.get('semester')
     if semester:
         exams = exams.filter(semester__semester_id=semester)
-    offering = request.query_params.get('offering', request.query_params.get('section'))
     if offering:
         exams = exams.filter(offering__offering_id=offering)
+    if request.user.user_type == 'teacher':
+        exams = exams.filter(
+            Q(assessment_category__in=['mid_term', 'final'])
+            | Q(
+                assessment_category__in=['quiz', 'assignment', 'presentation'],
+                weight_percentage__isnull=False,
+                weight_percentage__gt=0,
+            )
+        )
+    exams = exams.order_by('assessment_category', 'exam_name')
     return Response(ExaminationSerializer(exams, many=True).data)
 
 
@@ -175,6 +238,30 @@ def examination_detail(request, exam_id):
             )
         if exam.assessment_category in ('mid_term', 'final'):
             return Response({'error': 'Mid Term and Final weights are fixed (30% / 40%) and cannot be edited.'}, status=status.HTTP_400_BAD_REQUEST)
+        if 'weight_percentage' in request.data and exam.assessment_category in CATEGORY_WEIGHT_CAP:
+            weight_dec = Decimal(str(request.data['weight_percentage']))
+            cap = CATEGORY_WEIGHT_CAP[exam.assessment_category]
+            if weight_dec <= 0 or weight_dec > cap:
+                return Response(
+                    {'error': f'weight_percentage must be between 0 and {cap} for {exam.assessment_category}.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            used = _category_weight_used(exam.offering, exam.assessment_category)
+            if exam.weight_percentage is not None:
+                used -= Decimal(str(exam.weight_percentage))
+            if used + weight_dec > cap:
+                return Response(
+                    {'error': f'{exam.assessment_category.title()} assessments cannot exceed {cap}% (currently {used}%, requested {weight_dec}%).'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            continuous_total = sum(_category_weight_used(exam.offering, c) for c in CATEGORY_WEIGHT_CAP)
+            if exam.weight_percentage is not None:
+                continuous_total -= Decimal(str(exam.weight_percentage))
+            if continuous_total + weight_dec > Decimal('30'):
+                return Response(
+                    {'error': f'Total continuous weight cannot exceed 30% (would be {continuous_total + weight_dec}%).'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         serializer = ExaminationSerializer(exam, data=request.data, partial=True)
         if serializer.is_valid():
             serializer.save()
@@ -402,21 +489,58 @@ def enter_marks(request, exam_id):
 
     for entry in marks_data:
         student_id = entry.get('student')
+        if not student_id:
+            errors.append({'error': 'Each marks entry must include a student id.'})
+            continue
         allowed, reason = can_edit_exam_marks(exam, request.user, student_id)
         if not allowed:
             errors.append({'student': student_id, 'error': reason})
             continue
-        entry['exam'] = exam_id
-        entry['entered_by'] = faculty.faculty_id if faculty else entry.get('entered_by')
-        serializer = MarksSerializer(data=entry)
+
+        registration = CourseRegistration.objects.filter(
+            offering=exam.offering,
+            student_id=student_id,
+            status='registered',
+        ).first()
+        if not registration:
+            errors.append({'student': student_id, 'error': 'Student is not registered for this course offering.'})
+            continue
+
+        payload = {
+            'obtained_marks': entry.get('obtained_marks'),
+            'is_absent': entry.get('is_absent', False),
+            'remarks': entry.get('remarks', ''),
+        }
+        existing = Marks.objects.filter(exam=exam, student_id=student_id).first()
+        if existing:
+            serializer = MarksSerializer(existing, data=payload, partial=True)
+            if serializer.is_valid():
+                serializer.save(modified_by=request.user)
+                created.append(serializer.data)
+            else:
+                errors.append({'student': student_id, 'errors': serializer.errors})
+            continue
+
+        payload.update({
+            'exam': exam_id,
+            'student': student_id,
+            'registration': registration.registration_id,
+            'entered_by': faculty.faculty_id if faculty else entry.get('entered_by'),
+        })
+        serializer = MarksSerializer(data=payload)
         if serializer.is_valid():
             serializer.save()
             created.append(serializer.data)
         else:
-            errors.append(serializer.errors)
+            errors.append({'student': student_id, 'errors': serializer.errors})
 
     if not created and errors:
-        return Response({'created': created, 'errors': errors}, status=status.HTTP_403_FORBIDDEN)
+        status_code = status.HTTP_403_FORBIDDEN if any(
+            e.get('error') and 'permission' in str(e.get('error', '')).lower()
+            or 'locked' in str(e.get('error', '')).lower()
+            for e in errors
+        ) else status.HTTP_400_BAD_REQUEST
+        return Response({'created': created, 'errors': errors}, status=status_code)
     return Response({'created': created, 'errors': errors}, status=status.HTTP_201_CREATED)
 
 
@@ -896,21 +1020,6 @@ def revoke_marks_edit_request(request, permission_id):
         'message': 'Marks edit access revoked.',
         'permission_id': perm.permission_id,
     })
-
-
-def _category_weight_used(offering, category: str) -> Decimal:
-    total = Decimal('0')
-    for exam in Examination.objects.filter(offering=offering, assessment_category=category):
-        if exam.weight_percentage is not None:
-            total += Decimal(str(exam.weight_percentage))
-    return total
-
-
-CATEGORY_WEIGHT_CAP = {
-    'quiz': Decimal('10'),
-    'assignment': Decimal('10'),
-    'presentation': Decimal('10'),
-}
 
 
 @api_view(['POST'])
