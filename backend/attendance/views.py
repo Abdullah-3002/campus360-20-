@@ -41,6 +41,19 @@ def _apply_attendance_filters(qs, request, offering_prefix='offering'):
     return qs
 
 
+def _student_has_approved_leave(student_id, offering_id, attendance_date):
+    """True when an approved leave covers this student, course offering, and date."""
+    if not student_id or not offering_id or not attendance_date:
+        return False
+    return LeaveApplication.objects.filter(
+        student_id=student_id,
+        offering_id=offering_id,
+        status='approved',
+        start_date__lte=attendance_date,
+        end_date__gte=attendance_date,
+    ).exists()
+
+
 def _next_lecture_number(offering_id):
     last = Attendance.objects.filter(offering_id=offering_id).aggregate(
         max_lec=Max('lecture_number')
@@ -152,6 +165,10 @@ def mark_attendance(request):
     created_records = []
     for entry in records_data:
         student_id = entry.get('student')
+        if _student_has_approved_leave(student_id, offering_id, attendance_date):
+            entry['status'] = 'leave'
+            if not (entry.get('remarks') or '').strip():
+                entry['remarks'] = 'Approved leave'
         reg = CourseRegistration.objects.filter(
             student_id=student_id, offering_id=offering_id, status='registered'
         ).first()
@@ -389,54 +406,13 @@ def review_leave(request, leave_id):
         return Response({'error': 'action must be approved or rejected.'}, status=status.HTTP_400_BAD_REQUEST)
     if action == 'rejected' and not remarks:
         return Response({'error': 'Remarks required when rejecting leave.'}, status=status.HTTP_400_BAD_REQUEST)
+    if action == 'approved' and not leave.offering_id:
+        return Response({'error': 'Leave application has no course assigned.'}, status=status.HTTP_400_BAD_REQUEST)
 
     leave.status = action
     leave.teacher_remarks = remarks
     leave.reviewed_by = request.user
     leave.reviewed_at = timezone.now()
     leave.save()
-
-    if action == 'approved':
-        if not leave.offering_id:
-            return Response({'error': 'Leave application has no course assigned.'}, status=status.HTTP_400_BAD_REQUEST)
-        from datetime import timedelta
-        marker = faculty or (leave.offering.faculty if leave.offering.faculty_id else None)
-        if not marker:
-            return Response(
-                {'error': 'This course has no assigned teacher. Cannot mark leave attendance.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        reg = CourseRegistration.objects.filter(
-            student=leave.student, offering=leave.offering, status='registered',
-        ).first()
-        current = leave.start_date
-        while current <= leave.end_date:
-            for att in Attendance.objects.filter(offering=leave.offering, attendance_date=current):
-                if reg:
-                    record, _ = AttendanceRecord.objects.get_or_create(
-                        attendance=att,
-                        student=leave.student,
-                        defaults={'registration': reg, 'status': 'leave', 'remarks': 'Approved leave'},
-                    )
-                    if record.status != 'leave':
-                        record.status = 'leave'
-                        record.remarks = 'Approved leave application'
-                        record.save(update_fields=['status', 'remarks'])
-                        _update_summary(record)
-            lec_num = _next_lecture_number(leave.offering_id)
-            att, att_created = Attendance.objects.get_or_create(
-                offering=leave.offering,
-                attendance_date=current,
-                lecture_number=lec_num,
-                defaults={'marked_by': marker, 'topic_covered': f'Approved leave: {leave.reason[:100]}'}
-            )
-            if att_created and reg:
-                record, _ = AttendanceRecord.objects.get_or_create(
-                    attendance=att,
-                    student=leave.student,
-                    defaults={'registration': reg, 'status': 'leave', 'remarks': 'Approved leave application'}
-                )
-                _update_summary(record)
-            current += timedelta(days=1)
 
     return Response(LeaveApplicationSerializer(leave).data)

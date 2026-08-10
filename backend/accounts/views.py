@@ -34,35 +34,57 @@ def register(request):
 
     serializer = UserRegistrationSerializer(data=request.data)
     if serializer.is_valid():
-        user = serializer.save()
-        ensure_user_role_for_type(user)
+        from django.db import IntegrityError
+        try:
+            with transaction.atomic():
+                user = serializer.save()
+                ensure_user_role_for_type(user)
 
-        from admissions.models import Applicant
-        profile_data = getattr(user, '_registration_profile', {}) or {}
-        dob = profile_data.get('date_of_birth') or None
-        Applicant.objects.update_or_create(
-            user=user,
-            defaults={
-                'first_name': profile_data.get('first_name') or '',
-                'last_name': profile_data.get('last_name') or '',
-                'gender': profile_data.get('gender') or '',
-                'date_of_birth': dob,
-                'cnic': profile_data.get('cnic') or '',
-                'phone': profile_data.get('phone') or '',
-            },
-        )
-        
-        # Auto-login after registration
-        session = create_login_session(user, request)
-        token = generate_jwt_token(user, session.session_token)
-        
+                from admissions.models import Applicant
+                profile_data = getattr(user, '_registration_profile', {}) or {}
+                dob = profile_data.get('date_of_birth') or None
+                cnic = profile_data.get('cnic') or None
+                if cnic == '':
+                    cnic = None
+                Applicant.objects.update_or_create(
+                    user=user,
+                    defaults={
+                        'first_name': profile_data.get('first_name') or '',
+                        'last_name': profile_data.get('last_name') or '',
+                        'gender': profile_data.get('gender') or '',
+                        'date_of_birth': dob,
+                        'cnic': cnic,
+                        'phone': profile_data.get('phone') or '',
+                    },
+                )
+
+                # Auto-login after registration
+                session = create_login_session(user, request)
+                token = generate_jwt_token(user, session.session_token)
+        except IntegrityError as exc:
+            msg = str(exc).lower()
+            if 'username' in msg:
+                return Response(
+                    {'username': ['This username is already taken.']},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if 'email' in msg:
+                return Response(
+                    {'email': ['This email is already registered.']},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            return Response(
+                {'error': 'Registration failed due to a duplicate value.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         # Get user roles
         user_roles = UserRole.objects.filter(user=user).select_related('role')
         roles = [ur.role.role_name for ur in user_roles]
         permissions = sorted(get_user_permission_names(user))
         if '*' in permissions:
             permissions = ['*']
-        
+
         return Response({
             'message': 'Registration successful',
             'user': {
@@ -77,7 +99,7 @@ def register(request):
             'session_id': session.session_id,
             'session_token': session.session_token,
         }, status=status.HTTP_201_CREATED)
-    
+
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 @api_view(['POST'])

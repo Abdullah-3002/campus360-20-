@@ -96,6 +96,33 @@ class MarksPermissionAPITests(Campus360APITestCase):
         self.assertEqual(float(mark.obtained_marks), 8.0)
         self.assertEqual(mark.registration_id, self.registration.registration_id)
 
+    def test_teacher_cannot_enter_marks_above_exam_total(self):
+        self.auth_as(self.enter_teacher)
+        response = self.client.post(
+            f'/api/examinations/{self.enter_exam.exam_id}/marks/enter/',
+            {'marks': [{'student': self.student.student_id, 'obtained_marks': 99, 'is_absent': False}]},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertTrue(response.data.get('errors'))
+
+    def test_student_can_view_own_assessment_marks(self):
+        Marks.objects.create(
+            exam=self.enter_exam,
+            student=self.student,
+            registration=self.registration,
+            obtained_marks=7,
+            is_absent=False,
+            entered_by=Faculty.objects.get(user=self.enter_teacher),
+        )
+        student_user = self.student.user
+        grant_permissions(student_user, ['examinations.view_own_grades'], role_name='StudentMarks')
+        self.auth_as(student_user)
+        response = self.client.get('/api/examinations/marks/me/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(float(response.data[0]['obtained_marks']), 7.0)
+
     def test_teacher_can_update_existing_marks(self):
         Marks.objects.create(
             exam=self.enter_exam,

@@ -42,6 +42,14 @@ class CourseOfferingSerializer(serializers.ModelSerializer):
         ).values_list('student__batch_year', flat=True).distinct()
         return sorted(set(y for y in years if y))
 
+    def get_marks_unlock_active(self, obj):
+        from examinations.marks_locking import offering_bulk_unlock_active
+        return offering_bulk_unlock_active(obj)
+
+    def get_marks_editable(self, obj):
+        from examinations.marks_locking import offering_teacher_marks_eligible
+        return offering_teacher_marks_eligible(obj)
+
 
 class CourseOfferingCreateSerializer(serializers.ModelSerializer):
     class Meta:

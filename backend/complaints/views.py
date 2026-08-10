@@ -71,7 +71,7 @@ def my_complaints(request):
     if not user_has_permission(request.user, 'complaints.view_own_complaint'):
         return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
     complaints = Complaint.objects.select_related('category').filter(submitted_by=request.user)
-    return Response(ComplaintSerializer(complaints, many=True).data)
+    return Response(ComplaintSerializer(complaints, many=True, context={'request': request}).data)
 
 
 @api_view(['GET'])
@@ -84,7 +84,7 @@ def list_all_complaints(request):
         qs = qs.exclude(status__in=CLOSED_STATUSES)
     if status_filter:
         qs = qs.filter(status=status_filter)
-    return Response(ComplaintSerializer(qs, many=True).data)
+    return Response(ComplaintSerializer(qs, many=True, context={'request': request}).data)
 
 
 @api_view(['POST'])
@@ -139,7 +139,7 @@ def admin_update_complaint_status(request, complaint_id):
         f'Complaint {new_status.replace("_", " ")}',
         f'Your complaint "{complaint.subject}" is now {new_status.replace("_", " ")}.',
     )
-    return Response(ComplaintSerializer(complaint).data)
+    return Response(ComplaintSerializer(complaint, context={'request': request}).data)
 
 
 @api_view(['GET', 'PUT', 'DELETE'])
@@ -153,7 +153,7 @@ def complaint_detail(request, complaint_id):
     if request.method == 'GET':
         if not can_view_complaint(request.user, complaint):
             return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
-        return Response(ComplaintSerializer(complaint).data)
+        return Response(ComplaintSerializer(complaint, context={'request': request}).data)
 
     if request.method == 'DELETE':
         if complaint.submitted_by != request.user:

@@ -20,11 +20,18 @@ class ComplaintSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(source='category.category_name', read_only=True)
     submitted_by_username = serializers.CharField(source='submitted_by.username', read_only=True)
     logs = ComplaintLogSerializer(many=True, read_only=True)
+    has_feedback = serializers.SerializerMethodField()
 
     class Meta:
         model = Complaint
         fields = '__all__'
         read_only_fields = ['complaint_id', 'submitted_at', 'submitted_by', 'status', 'admin_response', 'resolved_at']
+
+    def get_has_feedback(self, obj):
+        request = self.context.get('request')
+        if not request or not request.user.is_authenticated:
+            return False
+        return Feedback.objects.filter(complaint=obj, user=request.user).exists()
 
     def validate_subject(self, value):
         value = (value or '').strip()
@@ -63,4 +70,11 @@ class FeedbackSerializer(serializers.ModelSerializer):
     class Meta:
         model = Feedback
         fields = '__all__'
-        read_only_fields = ['feedback_id', 'submitted_at', 'user']
+        read_only_fields = ['feedback_id', 'submitted_at', 'user', 'complaint']
+
+    def validate_rating(self, value):
+        if value is None:
+            return value
+        if value < 1 or value > 5:
+            raise serializers.ValidationError('Rating must be between 1 and 5.')
+        return value

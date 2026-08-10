@@ -55,7 +55,6 @@ def generate_reasons(
     Returns structured data with summary, detailed reasons, and top strengths.
     """
     
-    # Find strong and weak subjects
     relevant_subjects = list(subject_weights.keys())
     strong_subjects = []
     weak_subjects = []
@@ -72,7 +71,6 @@ def generate_reasons(
     
     parts = []
 
-    # ----- Academic Analysis (Professional Tone) -----
     if strong_subjects:
         top_subject, top_score = strong_subjects[0]
         subject_emoji = get_subject_emoji(top_subject)
@@ -80,82 +78,78 @@ def generate_reasons(
         if len(strong_subjects) >= 2:
             second_subject, second_score = strong_subjects[1]
             parts.append(
-                f"📚 **Academic Strengths Identified**\n"
-                f"Your performance in {subject_emoji} **{top_subject}** ({top_score}%) and "
-                f"**{second_subject}** ({second_score}%) demonstrates strong foundational knowledge. "
+                f"📚 Academic Strengths Identified\n"
+                f"Your performance in {subject_emoji} {top_subject} ({top_score}%) and "
+                f"{second_subject} ({second_score}%) demonstrates strong foundational knowledge. "
                 f"These subjects form the core of {degree_name}, and your aptitude suggests you "
                 f"would be well-positioned to succeed in this program."
             )
         else:
             parts.append(
-                f"📚 **Academic Strength Identified**\n"
-                f"Your performance in {subject_emoji} **{top_subject}** ({top_score}%) demonstrates "
+                f"📚 Academic Strength Identified\n"
+                f"Your performance in {subject_emoji} {top_subject} ({top_score}%) demonstrates "
                 f"strong foundational knowledge in a key area for {degree_name}. This suggests you "
                 f"would be well-positioned to succeed in this program."
             )
     else:
         parts.append(
-            f"📚 **Academic Profile Assessment**\n"
+            f"📚 Academic Profile Assessment\n"
             f"While your marks in the core subjects for {degree_name} show room for growth, "
             f"your balanced profile demonstrates the versatility needed to succeed in this program. "
             f"We encourage you to consider your academic strengths when making your final decision."
         )
 
-    # ----- Interest Alignment (Professional Tone) -----
     if student_interests:
         interests_str = ", ".join(student_interests)
         parts.append(
-            f"🎯 **Interest Alignment**\n"
-            f"Your stated interest in **{interests_str}** aligns well with the curriculum and "
+            f"🎯 Interest Alignment\n"
+            f"Your stated interest in {interests_str} aligns well with the curriculum and "
             f"career pathways offered by {degree_name}. This suggests you would find the "
             f"program engaging and professionally fulfilling."
         )
 
-    # ----- Career Goal Alignment (Professional Tone) -----
     if student_goals:
         goals_str = ", ".join(student_goals)
         career_note = get_career_note(degree_name, student_goals)
         parts.append(
-            f"💼 **Career Goal Alignment**\n"
-            f"Your career aspirations of **{goals_str}** are well-supported by {degree_name}. "
+            f"💼 Career Goal Alignment\n"
+            f"Your career aspirations of {goals_str} are well-supported by {degree_name}. "
             f"{career_note}"
         )
 
-    # ----- Trend Context (Professional Tone) -----
     if trend_score >= 0.6:
         trend_phrase = "a highly popular" if trend_score >= 0.8 else "a common"
         parts.append(
-            f"📈 **Student Trends**\n"
-            f"{degree_name} is {trend_phrase} choice among students from **{background}** background, "
+            f"📈 Student Trends\n"
+            f"{degree_name} is {trend_phrase} choice among students from {background} background, "
             f"indicating strong peer interest and well-established career pipelines for graduates."
         )
 
-    # ----- Motivational Summary (Professional + Tiered) -----
     if match_score >= 85:
         final_boost = (
-            f"🏆 **Strong Recommendation**\n"
-            f"With a match score of **{match_score}%**, {degree_name} aligns exceptionally well with "
+            f"🏆 Strong Recommendation\n"
+            f"With a match score of {match_score}%, {degree_name} aligns exceptionally well with "
             f"your academic profile, interests, and career goals. We strongly encourage you to "
             f"explore this program further and consider it as a top choice for your undergraduate studies."
         )
     elif match_score >= 65:
         final_boost = (
-            f"📌 **Good Fit**\n"
-            f"With a match score of **{match_score}%**, {degree_name} is a solid option that aligns "
+            f"📌 Good Fit\n"
+            f"With a match score of {match_score}%, {degree_name} is a solid option that aligns "
             f"well with your profile. We recommend scheduling a conversation with the department "
             f"or attending an information session to learn more about this program."
         )
     elif match_score >= 40:
         final_boost = (
-            f"📋 **Consider This Option**\n"
-            f"With a match score of **{match_score}%**, {degree_name} could be a viable option. "
+            f"📋 Consider This Option\n"
+            f"With a match score of {match_score}%, {degree_name} could be a viable option. "
             f"Consider reviewing the program curriculum and speaking with current students to "
             f"determine if it aligns with your interests and goals."
         )
     else:
         final_boost = (
-            f"ℹ️ **Explore Further**\n"
-            f"With a match score of **{match_score}%**, {degree_name} may not be your strongest fit. "
+            f"ℹ️ Explore Further\n"
+            f"With a match score of {match_score}%, {degree_name} may not be your strongest fit. "
             f"We recommend exploring the higher-ranked options on your list and considering what "
             f"career pathways and academic experiences excite you most."
         )

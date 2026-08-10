@@ -24,6 +24,4 @@ class ChallanSerializer(serializers.ModelSerializer):
 
     def get_student_name(self, obj):
         user = getattr(obj.student, 'user', None)
-        if user:
-            return user.get_full_name() or user.username
-        return ''
+        return user.username if user else ''

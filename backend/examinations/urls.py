@@ -20,6 +20,7 @@ urlpatterns = [
     path('marks/<int:marks_id>/', views.update_marks, name='update-marks'),
 
     path('final-grades/me/', views.my_final_grades, name='my-final-grades'),
+    path('marks/me/', views.my_assessment_marks, name='my-assessment-marks'),
     path('final-grades/create/', views.create_final_grade, name='create-final-grade'),
 
     path('results/me/', views.my_results, name='my-results'),

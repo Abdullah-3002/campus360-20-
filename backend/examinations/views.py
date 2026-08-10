@@ -99,7 +99,7 @@ def list_examinations(request):
             owned_offering = CourseOffering.objects.get(offering_id=offering, faculty=faculty)
         except CourseOffering.DoesNotExist:
             return Response({'error': 'Course not found or not assigned to you.'}, status=status.HTTP_403_FORBIDDEN)
-        if not owned_offering.is_active or owned_offering.marks_locked:
+        if not owned_offering.is_active or offering_submission_locked(owned_offering):
             return Response(
                 {'error': 'Marks can only be entered for active, incomplete courses.'},
                 status=status.HTTP_403_FORBIDDEN,
@@ -574,12 +574,48 @@ def my_final_grades(request):
         student = Student.objects.get(user=request.user)
     except Student.DoesNotExist:
         return Response({'error': 'No student record found.'}, status=status.HTTP_404_NOT_FOUND)
+    from django.db.models import Q
     from examinations.results_pipeline import published_semester_ids_for
+    from enrollments.models import CourseRegistration
+
     published = published_semester_ids_for(student)
+    locked_registration_ids = CourseRegistration.objects.filter(
+        student=student,
+        status='registered',
+        offering__marks_locked=True,
+    ).values_list('registration_id', flat=True)
     grades = FinalGrade.objects.select_related('course', 'semester', 'grade').filter(
-        student=student, semester_id__in=published,
-    )
+        student=student,
+    ).filter(
+        Q(semester_id__in=published) | Q(registration_id__in=locked_registration_ids),
+    ).distinct()
     return Response(FinalGradeSerializer(grades, many=True).data)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def my_assessment_marks(request):
+    """Assessment-level marks for the student's registered courses."""
+    if request.user.user_type != 'student':
+        return Response({'error': 'Only students can access this.'}, status=status.HTTP_403_FORBIDDEN)
+    try:
+        student = Student.objects.get(user=request.user)
+    except Student.DoesNotExist:
+        return Response({'error': 'No student record found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    from enrollments.models import CourseRegistration
+    from .serializers import StudentMarksSerializer
+
+    offering_ids = CourseRegistration.objects.filter(
+        student=student, status='registered',
+    ).values_list('offering_id', flat=True)
+    marks = Marks.objects.filter(
+        student=student,
+        exam__offering_id__in=offering_ids,
+    ).select_related('exam', 'exam__course').order_by(
+        'exam__course__course_code', 'exam__exam_name',
+    )
+    return Response(StudentMarksSerializer(marks, many=True).data)
 
 
 @api_view(['POST'])
@@ -1079,10 +1115,9 @@ def create_continuous_assessment(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    from .marks_locking import get_semester_phase, PHASE_FIRST_HALF, PERIOD_PRE_MID, PERIOD_POST_MID
+    from .marks_locking import PERIOD_PRE_MID
 
-    phase = get_semester_phase(offering.semester)
-    marks_period = PERIOD_PRE_MID if phase == PHASE_FIRST_HALF else PERIOD_POST_MID
+    marks_period = PERIOD_PRE_MID
 
     exam_type = ExamType.objects.filter(marks_period=marks_period).first()
     if not exam_type:

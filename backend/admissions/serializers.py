@@ -22,15 +22,9 @@ class ApplicantSerializer(serializers.ModelSerializer):
         if not value:
             raise serializers.ValidationError('CNIC is required.')
         try:
-            normalized = validate_cnic(value)
+            return validate_cnic(value)
         except ValueError as exc:
             raise serializers.ValidationError(str(exc)) from exc
-        qs = Applicant.objects.filter(cnic=normalized)
-        if self.instance:
-            qs = qs.exclude(pk=self.instance.pk)
-        if qs.exists():
-            raise serializers.ValidationError('This CNIC is already registered to another applicant.')
-        return normalized
 
     def validate_first_name(self, value):
         value = (value or '').strip()

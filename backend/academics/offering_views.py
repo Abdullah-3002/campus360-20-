@@ -96,6 +96,35 @@ def get_my_offerings(request):
     except Faculty.DoesNotExist:
         return Response({'error': 'Faculty profile not found.'}, status=status.HTTP_404_NOT_FOUND)
 
+    if request.query_params.get('marks_eligible') == '1':
+        from examinations.marks_locking import offering_teacher_marks_eligible
+        eligible_offerings = CourseOffering.objects.filter(
+            faculty=faculty, is_active=True,
+        ).select_related('course', 'semester', 'course__department')
+        rows = [
+            CourseOfferingSerializer(offering).data
+            for offering in eligible_offerings
+            if offering_teacher_marks_eligible(offering)
+        ]
+        dept_id = request.query_params.get('department_id')
+        program_id = request.query_params.get('program_id')
+        if dept_id:
+            try:
+                dept_id = int(dept_id)
+                rows = [r for r in rows if r.get('department_id') == dept_id]
+            except (TypeError, ValueError):
+                pass
+        if program_id:
+            try:
+                program_id = int(program_id)
+                from academics.models import DegreeProgram
+                prog = DegreeProgram.objects.filter(program_id=program_id).first()
+                if prog:
+                    rows = [r for r in rows if r.get('program_code') == prog.program_code]
+            except (TypeError, ValueError):
+                pass
+        return Response(rows)
+
     current_semester = Semester.objects.filter(is_current=True).first()
     active_only = request.query_params.get('active', 'true')
 
@@ -106,8 +135,15 @@ def get_my_offerings(request):
     offerings_qs = CourseOffering.objects.filter(faculty=faculty).select_related(
         'course', 'semester', 'course__department',
     )
+    completed_by_course = {}
     if active_only == 'true':
-        offerings_qs = offerings_qs.filter(is_active=True)
+        offerings_qs = offerings_qs.filter(is_active=True, marks_locked=False)
+        completed_by_course = {
+            o.course_id: o
+            for o in CourseOffering.objects.filter(
+                faculty=faculty, marks_locked=True,
+            ).select_related('course', 'semester', 'course__department')
+        }
     elif active_only == 'false':
         offerings_qs = offerings_qs.filter(marks_locked=True)
 
@@ -127,6 +163,8 @@ def get_my_offerings(request):
             data['department_name'] = course.department.department_name
             data['department_id'] = course.department_id
             data['has_offering'] = True
+        elif active_only == 'true' and course.course_id in completed_by_course:
+            continue
         else:
             data = {
                 'offering_id': None,
@@ -169,14 +207,6 @@ def get_my_offerings(request):
         except (TypeError, ValueError):
             pass
 
-    if request.query_params.get('marks_eligible') == '1':
-        rows = [
-            r for r in rows
-            if r.get('offering_id')
-            and r.get('is_active', True)
-            and not r.get('marks_locked', False)
-        ]
-
     return Response(rows)
 
 
@@ -195,14 +225,29 @@ def get_offering_students(request, offering_id):
         offering_id=offering_id,
         status='registered',
     ).select_related('student__user')
+    attendance_date = request.query_params.get('attendance_date')
+    approved_leave_ids = set()
+    if attendance_date:
+        from attendance.models import LeaveApplication
+        approved_leave_ids = set(
+            LeaveApplication.objects.filter(
+                offering_id=offering_id,
+                status='approved',
+                start_date__lte=attendance_date,
+                end_date__gte=attendance_date,
+            ).values_list('student_id', flat=True)
+        )
     data = []
     for reg in registrations:
+        on_approved_leave = reg.student.student_id in approved_leave_ids
         data.append({
             'registration_id': reg.registration_id,
             'student_id': reg.student.student_id,
             'registration_number': reg.student.registration_number,
             'username': reg.student.user.username,
             'email': reg.student.user.email,
+            'approved_leave': on_approved_leave,
+            'default_status': 'leave' if on_approved_leave else 'present',
         })
     return Response(data)
 
@@ -219,7 +264,7 @@ def submit_final_marks(request, offering_id):
         if not offering.faculty_id or offering.faculty.user_id != request.user.user_id:
             return Response({'error': 'You can only submit marks for your own courses.'}, status=status.HTTP_403_FORBIDDEN)
 
-    from examinations.models import Marks, CourseRegistration, OfferingMarksEditRequest
+    from examinations.models import Marks, OfferingMarksEditRequest
     from examinations.views import _compute_offering_final_grades
     from examinations.assessment_setup import (
         get_offering_weight_allocation_status,

@@ -25,6 +25,22 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
             'user_type': {'required': False}
         }
 
+    def validate_username(self, value):
+        value = (value or '').strip()
+        if User.objects.filter(username__iexact=value).exists():
+            raise serializers.ValidationError('This username is already taken.')
+        return value
+
+    def validate_email(self, value):
+        value = (value or '').strip()
+        if User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError('This email is already registered.')
+        return value
+
+    def validate_cnic(self, value):
+        value = (value or '').strip()
+        return value or None
+
     def validate(self, data):
         if data['password'] != data['confirm_password']:
             raise serializers.ValidationError({"confirm_password": "Passwords do not match"})
@@ -33,6 +49,8 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         profile_keys = ['first_name', 'last_name', 'gender', 'date_of_birth', 'cnic', 'phone']
         profile_data = {k: validated_data.pop(k, '') for k in profile_keys}
+        if not profile_data.get('cnic'):
+            profile_data['cnic'] = None
         validated_data.pop('confirm_password')
         user = User.objects.create_user(
             username=validated_data['username'],

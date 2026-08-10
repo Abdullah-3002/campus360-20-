@@ -1,15 +1,8 @@
 """
-Semester phase-based marks locking.
-
-Timeline:
-  1. First half (before mid_term_cutoff): Assignment 1/2, Quiz 1, Mid Term editable
-  2. Second half (mid cutoff → semester end): Assignment 3, Quiz 2, Final editable;
-     pre-mid + mid-term locked unless admin approves per student+exam
-  3. Grace week (after end_date, within 7 days): post-mid + final still editable
-  4. After grace: all locked unless admin approves per student+exam
+Marks editability for examinations.
 
 Offering-level lock (marks_locked / marks_unlock_until) applies after teacher submits
-final marks. Per-student MarksEditPermission can override any lock.
+final marks. Per-student MarksEditPermission can override that lock.
 """
 from __future__ import annotations
 
@@ -85,11 +78,7 @@ def resolve_marks_period(exam_type) -> str:
 
 
 def is_period_naturally_editable(marks_period: str, phase: str) -> bool:
-    if phase == PHASE_FIRST_HALF:
-        return marks_period in FIRST_HALF_PERIODS
-    if phase in (PHASE_SECOND_HALF, PHASE_GRACE):
-        return marks_period in SECOND_HALF_PERIODS
-    return False
+    return True
 
 
 def get_lock_reason(marks_period: str, phase: str) -> str:
@@ -109,6 +98,15 @@ def offering_bulk_unlock_active(offering) -> bool:
     if not offering or not offering.marks_unlock_until:
         return False
     return offering.marks_unlock_until > timezone.now()
+
+
+def offering_teacher_marks_eligible(offering) -> bool:
+    """Teacher can enter or re-submit marks for this offering."""
+    if not offering or not offering.is_active:
+        return False
+    if not offering.marks_locked:
+        return True
+    return offering_bulk_unlock_active(offering)
 
 
 def offering_submission_locked(offering) -> bool:
