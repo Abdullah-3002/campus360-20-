@@ -17,7 +17,7 @@ const EyeIcon = ({ size = 16 }) => (
     </svg>
 );
 
-const AdmissionListingPage = ({ onCreateNew, onAiRecommendation, readOnly = false }) => {
+const AdmissionListingPage = ({ onCreateNew, onAiRecommendation, readOnly = false, admissionsOpen = true }) => {
     const { token } = useAuth();
     const [applications, setApplications] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -202,12 +202,30 @@ const AdmissionListingPage = ({ onCreateNew, onAiRecommendation, readOnly = fals
                     type="button"
                     className="btn-ai-recommend"
                     onClick={onAiRecommendation}
-                    title="Get AI-powered degree recommendations based on your profile"
-                    style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 8 }}
+                    disabled={applications.length > 0 || readOnly}
+                    title={
+                        applications.length > 0
+                            ? 'AI recommendations are unavailable after you submit an application'
+                            : 'Get AI-powered degree recommendations based on your profile'
+                    }
+                    style={{
+                        whiteSpace: 'nowrap',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        opacity: applications.length > 0 || readOnly ? 0.55 : 1,
+                        cursor: applications.length > 0 || readOnly ? 'not-allowed' : 'pointer',
+                    }}
                 >
                     <span aria-hidden="true">✨</span> AI Degree Recommendation
                 </button>
             </div>
+
+            {!admissionsOpen && (
+                <div style={{ marginBottom: 16, padding: '14px 16px', background: '#fef3c7', borderRadius: 8, color: '#92400e' }}>
+                    <strong>Admissions are closed.</strong> You can update your profile, but new applications cannot be submitted until admissions reopen.
+                </div>
+            )}
 
             {/* Checklist Section */}
             <div className="form-card">
@@ -240,9 +258,15 @@ const AdmissionListingPage = ({ onCreateNew, onAiRecommendation, readOnly = fals
                     <button 
                         className="btn-add" 
                         onClick={onCreateNew} 
-                        disabled={applications.length > 0 || readOnly}
-                        style={readOnly ? { display: 'none' } : undefined}
-                        title={applications.length > 0 ? "You can only create one application" : "Create new admission application"}
+                        disabled={applications.length > 0 || readOnly || !admissionsOpen}
+                        style={readOnly || !admissionsOpen ? { display: 'none' } : undefined}
+                        title={
+                            !admissionsOpen
+                                ? 'Admissions are currently closed'
+                                : applications.length > 0
+                                    ? 'You can only create one application'
+                                    : 'Create new admission application'
+                        }
                     >
                         <PlusIcon /> <span>Create New Application</span>
                         {applications.length > 0 && <span style={{ fontSize: '12px', marginLeft: '8px' }}>(Only one allowed)</span>}

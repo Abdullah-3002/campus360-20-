@@ -12,8 +12,10 @@ export const getMyOfferingsForMarks = (token) =>
 export const submitFinalMarks = (offeringId, token) =>
     apiPost(`${BASE}/${offeringId}/submit-marks/`, {}, token);
 
-export const getOfferingStudents = (offeringId, token) =>
-    apiGet(`${BASE}/${offeringId}/students/`, token);
+export const getOfferingStudents = (offeringId, token, attendanceDate = '') => {
+  const qs = attendanceDate ? `?attendance_date=${encodeURIComponent(attendanceDate)}` : '';
+  return apiGet(`${BASE}/${offeringId}/students/${qs}`, token);
+};
 
 /** @deprecated use getMyOfferings */
 export const getMySections = getMyOfferings;

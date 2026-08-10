@@ -29,6 +29,7 @@ const SignupPage = () => {
     const [showConfirmPassword, setShowConfirmPassword] = useState(false);
     const [passwordFocused, setPasswordFocused] = useState(false);
     const [confirmPasswordError, setConfirmPasswordError] = useState('');
+    const [submitting, setSubmitting] = useState(false);
 
     useEffect(() => {
         let active = true;
@@ -122,6 +123,9 @@ const SignupPage = () => {
             return;
         }
 
+        if (submitting) return;
+
+        setSubmitting(true);
         try {
             await registerUser(
                 formData.username,
@@ -163,6 +167,8 @@ const SignupPage = () => {
             } else {
                 alert('Registration failed. Please try again.');
             }
+        } finally {
+            setSubmitting(false);
         }
     };
 
@@ -456,7 +462,9 @@ const SignupPage = () => {
                                 </div>
                             </div>
 
-                            <button type="submit" className="register-button">REGISTER</button>
+                            <button type="submit" className="register-button" disabled={submitting}>
+                                {submitting ? 'REGISTERING...' : 'REGISTER'}
+                            </button>
                         </form>
 
                         <div className="bottom-text">

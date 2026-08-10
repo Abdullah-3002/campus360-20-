@@ -20,7 +20,7 @@ const TeacherDashboardHomePage = ({ onNavigate }) => {
             setLoading(true);
             try {
                 const [offerings, exams, att, notifs, warn] = await Promise.allSettled([
-                    getMyOfferings(token), listExaminations(token), listAttendance(token), listNotifications(token),
+                    getMyOfferings(token, 'active=true'), listExaminations(token), listAttendance(token), listNotifications(token),
                     getTeacherAcademicWarnings(token),
                 ]);
                 const count = (r) => r.status === 'fulfilled' ? normalizeList(r.value).length : 0;

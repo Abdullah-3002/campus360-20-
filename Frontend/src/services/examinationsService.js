@@ -35,6 +35,7 @@ export const enterMarks = (examId, data, token) => apiPost(`${BASE}/${examId}/ma
 export const updateMarks = (marksId, data, token) => apiPut(`${BASE}/marks/${marksId}/`, data, token);
 
 export const myFinalGrades = (token) => apiGet(`${BASE}/final-grades/me/`, token);
+export const myAssessmentMarks = (token) => apiGet(`${BASE}/marks/me/`, token);
 export const myResults = (token) => apiGet(`${BASE}/results/me/`, token);
 export const generateSemesterResults = (data, token) => apiPost(`${BASE}/results/generate/`, data, token);
 export const listResults = (token) => apiGet(`${BASE}/results/`, token);

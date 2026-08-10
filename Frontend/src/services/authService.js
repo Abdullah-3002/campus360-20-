@@ -19,7 +19,7 @@ export const registerUser = async (username, email, password, confirmPassword, p
         last_name: profile.lastName || '',
         gender: profile.gender || '',
         date_of_birth: profile.dob || null,
-        cnic: profile.cnic || '',
+        cnic: profile.cnic || null,
         phone: profile.phone || '',
     });
     return response.data;

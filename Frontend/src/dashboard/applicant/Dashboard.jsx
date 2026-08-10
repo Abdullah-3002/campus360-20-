@@ -4,7 +4,7 @@ import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-
 import { useAuth } from '../../context/AuthContext';
 import { pageIdFromPath } from '../../routes/paths';
 import { useDashboardNavigate } from '../../routes/useDashboardNavigate';
-import { getApplicantProfile, getMyDocuments, getAcademicRecords, getMyApplications, isApplicationLocked, hasRejectedApplication, getApplicationChallanPending } from '../../services/admissionService';
+import { getApplicantProfile, getMyDocuments, getAcademicRecords, getMyApplications, isApplicationLocked, hasRejectedApplication, getApplicationChallanPending, getPublicAdmissionSettings } from '../../services/admissionService';
 import { saveFormDraft, clearFormDraft } from '../../utils/formDraft';
 import { hasMatricAndInter, isPersonalDetailsComplete, isResidenceDetailsComplete, isEmergencyContactComplete, isGuardianDetailsComplete, isProfileComplete } from '../../utils/validation';
 import ThemeToggle from '../../components/ThemeToggle';
@@ -179,6 +179,7 @@ const Dashboard = () => {
     const [isLocked, setIsLocked] = useState(false);
     const [isRejected, setIsRejected] = useState(false);
     const [loading, setLoading] = useState(true);
+    const [admissionsGloballyOpen, setAdmissionsGloballyOpen] = useState(true);
     
     const [profileOpen, setProfileOpen] = useState(false);
     const [admissionOpen, setAdmissionOpen] = useState(true);
@@ -246,6 +247,11 @@ const Dashboard = () => {
             initialLoadDone.current = true;
 
             try {
+                const settings = await getPublicAdmissionSettings().catch(() => ({ is_open: true }));
+                if (isMounted.current) {
+                    setAdmissionsGloballyOpen(settings?.is_open !== false);
+                }
+
                 const profile = await getApplicantProfile(token, authUser.username);
                 if (isMounted.current) {
                     setProfileData(profile);
@@ -370,6 +376,11 @@ const Dashboard = () => {
 
     // Navigation to New Application - requires ALL profile tabs, ALL documents, AND academic records, AND no existing application
     const navigateToNewApplication = async () => {
+        if (!admissionsGloballyOpen) {
+            alert('Admissions are currently closed. Application submission is not available.');
+            goToPage('application-list');
+            return;
+        }
         if (isLocked) {
             alert('Your application has already been submitted. You cannot create a new one.');
             goToPage('application-list');
@@ -664,7 +675,13 @@ const Dashboard = () => {
                         />
                         <Route
                             path="ai-recommendation"
-                            element={<AiRecommendationPage />}
+                            element={
+                                applications.length > 0 || isLocked ? (
+                                    <Navigate to={`${APPLICANT_BASE}/application-list`} replace />
+                                ) : (
+                                    <AiRecommendationPage />
+                                )
+                            }
                         />
                         <Route
                             path="application-list"
@@ -673,16 +690,21 @@ const Dashboard = () => {
                                     onCreateNew={navigateToNewApplication}
                                     onAiRecommendation={() => goToPage('ai-recommendation')}
                                     readOnly={isLocked}
+                                    admissionsOpen={admissionsGloballyOpen}
                                 />
                             }
                         />
                         <Route
                             path="application-form"
                             element={
-                                <AdmissionFormPage
-                                    onCancel={() => goToPage('application-list')}
-                                    onSubmitted={refreshApplications}
-                                />
+                                !admissionsGloballyOpen ? (
+                                    <Navigate to={`${APPLICANT_BASE}/application-list`} replace />
+                                ) : (
+                                    <AdmissionFormPage
+                                        onCancel={() => goToPage('application-list')}
+                                        onSubmitted={refreshApplications}
+                                    />
+                                )
                             }
                         />
                         <Route path="change-password" element={<ChangePasswordPage />} />

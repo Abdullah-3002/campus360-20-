@@ -1,4 +1,5 @@
 import React from 'react';
+import { renderRecommendationParagraph } from '../../../../utils/formatRecommendationText';
 
 const StepResults = ({ recommendations, onApply }) => {
   if (!recommendations?.length) {
@@ -38,11 +39,11 @@ const StepResults = ({ recommendations, onApply }) => {
                 <span>match</span>
               </div>
             </div>
-            <p className="ai-rec-result-summary">{rec.summary}</p>
+            <p className="ai-rec-result-summary">{renderRecommendationParagraph(rec.summary)}</p>
             {rec.detailed_reasons?.length > 0 && (
               <div className="ai-rec-reasons">
                 {rec.detailed_reasons.map((paragraph, i) => (
-                  <p key={i}>{paragraph}</p>
+                  <p key={i}>{renderRecommendationParagraph(paragraph)}</p>
                 ))}
               </div>
             )}

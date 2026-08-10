@@ -2,8 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../../context/AuthContext';
 import {
     listResults, publishResult, approveResult,
-    listMarksEditRequests, reviewMarksEditRequest,
-    generateSemesterResults, publishSemesterResults, revokeMarksEditRequest,
+    generateSemesterResults, publishSemesterResults,
     listOfferingEditRequests, reviewOfferingMarksEdit,
 } from '../../../services/examinationsService';
 import { listSemesters } from '../../../services/academicsService';
@@ -12,20 +11,21 @@ import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, 
 import ModalPortal from '../../shared/ModalPortal';
 import { FileTextIcon, XIcon } from '../../Icons';
 
+const formatSemesterNumber = (item) => {
+    if (item?.semester_number != null) return `Semester ${item.semester_number}`;
+    return item?.semester_name || '—';
+};
+
 const ExaminationsListingPage = () => {
     const { token } = useAuth();
     const { showToast, Toast } = useToast();
     const [activeTab, setActiveTab] = useState('results');
     const [results, setResults] = useState([]);
-    const [marksEditRequests, setMarksEditRequests] = useState([]);
     const [offeringEditRequests, setOfferingEditRequests] = useState([]);
-    const [activeEditPermissions, setActiveEditPermissions] = useState([]);
     const [promotionSummary, setPromotionSummary] = useState(null);
-    const [marksEditSubTab, setMarksEditSubTab] = useState('pending');
     const [loading, setLoading] = useState(true);
     const [reviewModal, setReviewModal] = useState(null);
-    const [reviewModalType, setReviewModalType] = useState('student');
-    const [reviewForm, setReviewForm] = useState({ action: 'approve', review_notes: '', hours: '', minutes: 120 });
+    const [reviewForm, setReviewForm] = useState({ action: 'approve', review_notes: '', hours: '', minutes: '' });
     const [semesters, setSemesters] = useState([]);
     const [genSemesterId, setGenSemesterId] = useState('');
     const [submitting, setSubmitting] = useState(false);
@@ -33,19 +33,13 @@ const ExaminationsListingPage = () => {
     const load = async () => {
         setLoading(true);
         try {
-            const [r, requests, activePerms, offeringReqs, sem] = await Promise.all([
+            const [r, offeringReqs, sem] = await Promise.all([
                 listResults(token),
-                listMarksEditRequests(token, 'pending'),
-                listMarksEditRequests(token, 'approved'),
                 listOfferingEditRequests(token, 'pending'),
                 listSemesters(token),
             ]);
             setResults(normalizeList(r));
-            setMarksEditRequests(Array.isArray(requests) ? requests : normalizeList(requests));
             setOfferingEditRequests(Array.isArray(offeringReqs) ? offeringReqs : normalizeList(offeringReqs));
-            const activeList = (Array.isArray(activePerms) ? activePerms : normalizeList(activePerms))
-                .filter(p => p.is_active && p.request_status === 'approved');
-            setActiveEditPermissions(activeList);
             const semList = normalizeList(sem);
             setSemesters(semList);
             if (semList.length && !genSemesterId) {
@@ -60,14 +54,10 @@ const ExaminationsListingPage = () => {
         if (token) load();
     }, [token]);
 
-    const currentData = activeTab === 'results' ? results
-        : marksEditSubTab === 'offering' ? offeringEditRequests
-        : (marksEditSubTab === 'pending' ? marksEditRequests : activeEditPermissions);
+    const currentData = activeTab === 'results' ? results : offeringEditRequests;
     const searchFields = activeTab === 'results'
         ? ['student_reg', 'semester_name']
-        : marksEditSubTab === 'offering'
-            ? ['course_code', 'faculty_name', 'reason']
-            : ['student_reg', 'student_name', 'course_code', 'teacher_name'];
+        : ['course_code', 'course_name', 'faculty_name', 'reason'];
     const { search, setSearch, page, setPage, paginated, filtered, totalPages, pageSize } = useTableFilter(currentData, searchFields);
 
     const handleGenerateResults = async () => {
@@ -135,17 +125,6 @@ const ExaminationsListingPage = () => {
         } catch (e) { alert(e.response?.data?.error || 'Failed to publish semester results'); }
     };
 
-    const handleRevokePermission = async (permissionId) => {
-        if (!confirm('Revoke this marks edit access immediately?')) return;
-        try {
-            await revokeMarksEditRequest(permissionId, token);
-            showToast('Edit access revoked');
-            load();
-        } catch (e) {
-            alert(e.response?.data?.error || 'Failed to revoke');
-        }
-    };
-
     const handleApprove = async (id) => {
         try { await approveResult(id, token); showToast('Result approved'); load(); }
         catch (e) { alert('Failed to approve result'); }
@@ -158,32 +137,28 @@ const ExaminationsListingPage = () => {
         return payload;
     };
 
+    const openReviewModal = (item) => {
+        setReviewModal(item);
+        setReviewForm({ action: 'approve', review_notes: '', hours: '', minutes: '' });
+    };
+
     const handleReviewRequest = async () => {
         if (!reviewModal) return;
         setSubmitting(true);
         try {
             const duration = buildReviewDuration();
-            if (reviewModalType === 'offering') {
-                await reviewOfferingMarksEdit(
-                    reviewModal.request_id,
-                    {
-                        action: reviewForm.action,
-                        remarks: reviewForm.review_notes,
-                        ...duration,
-                    },
-                    token,
-                );
-            } else {
-                await reviewMarksEditRequest(reviewModal.permission_id, {
+            await reviewOfferingMarksEdit(
+                reviewModal.request_id,
+                {
                     action: reviewForm.action,
-                    review_notes: reviewForm.review_notes,
+                    remarks: reviewForm.review_notes,
                     ...duration,
-                }, token);
-            }
+                },
+                token,
+            );
             showToast(`Request ${reviewForm.action === 'approve' ? 'approved' : 'rejected'}`);
             setReviewModal(null);
-            setReviewModalType('student');
-            setReviewForm({ action: 'approve', review_notes: '', hours: '', minutes: 120 });
+            setReviewForm({ action: 'approve', review_notes: '', hours: '', minutes: '' });
             load();
         } catch (e) {
             alert(e.response?.data?.error || 'Failed to review request');
@@ -205,14 +180,14 @@ const ExaminationsListingPage = () => {
                 </p>
                 <ul style={{ margin: '10px 0 0', paddingLeft: '20px', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
                     <li><strong>Publish Results</strong> — compute semester GPAs and release them to students.</li>
-                    <li><strong>Marks Requests</strong> — approve when a teacher needs to fix marks after submission.</li>
+                    <li><strong>Marks Requests</strong> — approve when a teacher needs to fix marks after final submission (course-level unlock).</li>
                 </ul>
             </div>
 
             <div className="application-tabs">
                 <button className={`app-tab ${activeTab === 'results' ? 'active' : ''}`} onClick={() => { setActiveTab('results'); setPage(1); }}>Publish Results</button>
                 <button className={`app-tab ${activeTab === 'marks-edit' ? 'active' : ''}`} onClick={() => { setActiveTab('marks-edit'); setPage(1); }}>
-                    Marks Requests {((marksEditRequests.length + offeringEditRequests.length) > 0) && `(${marksEditRequests.length + offeringEditRequests.length})`}
+                    Marks Requests {offeringEditRequests.length > 0 && `(${offeringEditRequests.length})`}
                 </button>
             </div>
 
@@ -228,22 +203,6 @@ const ExaminationsListingPage = () => {
                             </select>
                             <button className="btn-secondary" onClick={handleGenerateResults}>Generate Results</button>
                             <button className="btn-primary" onClick={handlePublishSemester}>Publish Semester</button>
-                        </div>
-                    )}
-                    {activeTab === 'marks-edit' && (
-                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                            <button className={`btn-secondary ${marksEditSubTab === 'pending' ? 'active' : ''}`}
-                                onClick={() => { setMarksEditSubTab('pending'); setPage(1); }}>
-                                Per-student ({marksEditRequests.length})
-                            </button>
-                            <button className={`btn-secondary ${marksEditSubTab === 'offering' ? 'active' : ''}`}
-                                onClick={() => { setMarksEditSubTab('offering'); setPage(1); }}>
-                                Course-level ({offeringEditRequests.length})
-                            </button>
-                            <button className={`btn-secondary ${marksEditSubTab === 'active' ? 'active' : ''}`}
-                                onClick={() => { setMarksEditSubTab('active'); setPage(1); }}>
-                                Active access ({activeEditPermissions.length})
-                            </button>
                         </div>
                     )}
                 </div>
@@ -275,77 +234,28 @@ const ExaminationsListingPage = () => {
                                 ))}
                             </tbody>
                         </table>
-                    ) : marksEditSubTab === 'offering' ? (
+                    ) : (
                         <table className="data-table">
                             <thead><tr><th>Sr#</th><th>Course</th><th>Teacher</th><th>Semester</th><th>Reason</th><th>Requested</th><th>Status</th><th>Actions</th></tr></thead>
                             <tbody>
                                 {paginated.length === 0 ? (
-                                    <EmptyRow colSpan={8} icon={<FileTextIcon />} title="No course-level edit requests" />
+                                    <EmptyRow colSpan={8} icon={<FileTextIcon />} title="No pending marks edit requests" />
                                 ) : paginated.map((item, i) => (
                                     <tr key={item.request_id || i}>
                                         <td>{(page - 1) * pageSize + i + 1}</td>
-                                        <td>{item.course_code || '—'}</td>
+                                        <td>
+                                            <strong>{item.course_code || '—'}</strong>
+                                            {item.course_name && <><br /><small>{item.course_name}</small></>}
+                                        </td>
                                         <td>{item.faculty_name || '—'}</td>
-                                        <td>{item.semester_name || '—'}</td>
+                                        <td>{formatSemesterNumber(item)}</td>
                                         <td>{item.reason || '—'}</td>
                                         <td>{formatDate(item.requested_at)}</td>
                                         <td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase()}</span></td>
                                         <td>
                                             {item.status === 'pending' && (
-                                                <button className="action-btn view-btn" onClick={() => {
-                                                    setReviewModalType('offering');
-                                                    setReviewModal(item);
-                                                    setReviewForm({ action: 'approve', review_notes: '', hours: '', minutes: 120 });
-                                                }}>Review</button>
+                                                <button className="action-btn view-btn" onClick={() => openReviewModal(item)}>Review</button>
                                             )}
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    ) : marksEditSubTab === 'pending' ? (
-                        <table className="data-table">
-                            <thead><tr><th>Sr#</th><th>Student</th><th>Course</th><th>Teacher</th><th>Exam</th><th>Requested By</th><th>Reason</th><th>Status</th><th>Actions</th></tr></thead>
-                            <tbody>
-                                {paginated.length === 0 ? (
-                                    <EmptyRow colSpan={9} icon={<FileTextIcon />} title="No pending marks edit requests" />
-                                ) : paginated.map((item, i) => (
-                                    <tr key={item.permission_id || i}>
-                                        <td>{(page - 1) * pageSize + i + 1}</td>
-                                        <td><span className="app-number">{item.student_reg}</span><br /><small>{item.student_name}</small></td>
-                                        <td>{item.course_code || '—'}</td>
-                                        <td>{item.faculty_name || '—'}</td>
-                                        <td>{item.exam_name || '—'}</td>
-                                        <td>{item.teacher_name || '—'}</td>
-                                        <td>{item.reason || '—'}</td>
-                                        <td><span className={getStatusBadgeClass(item.request_status)}>{item.request_status?.toUpperCase()}</span></td>
-                                        <td>
-                                            <button className="action-btn view-btn" onClick={() => {
-                                                setReviewModalType('student');
-                                                setReviewModal(item);
-                                                setReviewForm({ action: 'approve', review_notes: '', hours: '', minutes: 120 });
-                                            }}>Review</button>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    ) : (
-                        <table className="data-table">
-                            <thead><tr><th>Sr#</th><th>Student</th><th>Course</th><th>Exam</th><th>Teacher</th><th>Expires</th><th>Actions</th></tr></thead>
-                            <tbody>
-                                {paginated.length === 0 ? (
-                                    <EmptyRow colSpan={7} icon={<FileTextIcon />} title="No active edit permissions" />
-                                ) : paginated.map((item, i) => (
-                                    <tr key={item.permission_id || i}>
-                                        <td>{(page - 1) * pageSize + i + 1}</td>
-                                        <td><span className="app-number">{item.student_reg}</span><br /><small>{item.student_name}</small></td>
-                                        <td>{item.course_code || '—'}</td>
-                                        <td>{item.exam_name || '—'}</td>
-                                        <td>{item.teacher_name || item.faculty_name || '—'}</td>
-                                        <td>{item.expires_at ? formatDate(item.expires_at) : '—'}</td>
-                                        <td>
-                                            <button className="action-btn danger" onClick={() => handleRevokePermission(item.permission_id)}>Revoke</button>
                                         </td>
                                     </tr>
                                 ))}
@@ -360,30 +270,19 @@ const ExaminationsListingPage = () => {
                 isOpen={!!reviewModal}
                 render={() => (
                 <div className="modal-overlay" onClick={() => setReviewModal(null)}>
-                    <div className="glass-modal">
+                    <div className="glass-modal" onClick={e => e.stopPropagation()}>
                         <div className="modal-header">
-                            <h3>{reviewModalType === 'offering' ? 'Review Course Marks Edit' : 'Review Marks Edit Request'}</h3>
+                            <h3>Review Course Marks Edit</h3>
                             <button className="close-btn" onClick={() => setReviewModal(null)}><XIcon /></button>
                         </div>
                         <div className="modal-body">
-                            {reviewModalType === 'offering' ? (
-                                <>
-                                    <p><strong>Course:</strong> {reviewModal.course_code}</p>
-                                    <p><strong>Teacher:</strong> {reviewModal.faculty_name}</p>
-                                    <p><strong>Semester:</strong> {reviewModal.semester_name || '—'}</p>
-                                    <p><strong>Reason:</strong> {reviewModal.reason || '—'}</p>
-                                    <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
-                                        Approving unlocks the entire course until the teacher re-submits final marks.
-                                    </p>
-                                </>
-                            ) : (
-                                <>
-                                    <p><strong>Student:</strong> {reviewModal.student_reg} — {reviewModal.student_name}</p>
-                                    <p><strong>Course:</strong> {reviewModal.course_code} / {reviewModal.faculty_name}</p>
-                                    <p><strong>Exam:</strong> {reviewModal.exam_name || '—'}</p>
-                                    <p><strong>Reason:</strong> {reviewModal.reason || '—'}</p>
-                                </>
-                            )}
+                            <p><strong>Course:</strong> {reviewModal.course_code}{reviewModal.course_name ? ` — ${reviewModal.course_name}` : ''}</p>
+                            <p><strong>Teacher:</strong> {reviewModal.faculty_name}</p>
+                            <p><strong>Semester:</strong> {formatSemesterNumber(reviewModal)}</p>
+                            <p><strong>Reason:</strong> {reviewModal.reason || '—'}</p>
+                            <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
+                                Approving unlocks the entire course until the teacher re-submits final marks.
+                            </p>
                             <div className="field-group">
                                 <label className="field-label">Action</label>
                                 <select className="field-input field-select" value={reviewForm.action} onChange={e => setReviewForm({ ...reviewForm, action: e.target.value })}>
@@ -392,20 +291,23 @@ const ExaminationsListingPage = () => {
                                 </select>
                             </div>
                             {reviewForm.action === 'approve' && (
-                                <div className="two-column-grid">
-                                    <div className="field-group">
-                                        <label className="field-label">Hours (optional)</label>
-                                        <input type="number" className="field-input" min={0}
-                                            value={reviewForm.hours}
-                                            onChange={e => setReviewForm({ ...reviewForm, hours: e.target.value })} />
+                                <>
+                                    <div className="two-column-grid">
+                                        <div className="field-group">
+                                            <label className="field-label">Hours</label>
+                                            <input type="number" className="field-input" min={0}
+                                                value={reviewForm.hours}
+                                                onChange={e => setReviewForm({ ...reviewForm, hours: e.target.value })} />
+                                        </div>
+                                        <div className="field-group">
+                                            <label className="field-label">Minutes</label>
+                                            <input type="number" className="field-input" min={0} max={59}
+                                                value={reviewForm.minutes}
+                                                onChange={e => setReviewForm({ ...reviewForm, minutes: e.target.value })} />
+                                        </div>
                                     </div>
-                                    <div className="field-group">
-                                        <label className="field-label">Minutes (optional)</label>
-                                        <input type="number" className="field-input" min={0} max={59}
-                                            value={reviewForm.minutes}
-                                            onChange={e => setReviewForm({ ...reviewForm, minutes: e.target.value })} />
-                                    </div>
-                                </div>
+                                    <p className="field-hint">Leave both blank for a default 48-hour edit window.</p>
+                                </>
                             )}
                             <div className="field-group">
                                 <label className="field-label">Review Notes</label>

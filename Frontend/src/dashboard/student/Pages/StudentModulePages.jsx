@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../../context/AuthContext';
 import { myEnrollments, getMyFailedCourses, submitRepeatRequests } from '../../../services/enrollmentsService';
-import { myFinalGrades, myResults } from '../../../services/examinationsService';
+import { myFinalGrades, myResults, myAssessmentMarks } from '../../../services/examinationsService';
 import { myAttendanceSummary, submitLeave, myLeaves, deleteLeave } from '../../../services/attendanceService';
 import { myChallans, downloadMyChallan } from '../../../services/feesService';
 import { getMyStudentProfile, updateMyStudentProfile } from '../../../services/studentsService';
@@ -120,35 +120,47 @@ export const MyEnrollmentsPage = () => {
 export const MyGradesPage = () => {
     const { token } = useAuth();
     const [grades, setGrades] = useState([]);
+    const [assessmentMarks, setAssessmentMarks] = useState([]);
     const [results, setResults] = useState([]);
     const [enrollments, setEnrollments] = useState([]);
     const [selectedCourse, setSelectedCourse] = useState('');
     const [loading, setLoading] = useState(true);
-    const [tab, setTab] = useState('grades');
+    const [tab, setTab] = useState('assessments');
     useEffect(() => {
         if (!token) return;
-        Promise.all([myFinalGrades(token), myResults(token), myEnrollments(token)]).then(([g, r, e]) => {
+        Promise.all([
+            myFinalGrades(token),
+            myAssessmentMarks(token),
+            myResults(token),
+            myEnrollments(token),
+        ]).then(([g, m, r, e]) => {
             setGrades(normalizeList(g));
+            setAssessmentMarks(normalizeList(m));
             setResults(normalizeList(r));
             const flat = normalizeList(e).flatMap(en => (en.course_registrations || []).map(reg => ({ ...reg, semester_name: en.semester_name })));
             setEnrollments(flat);
-            if (flat.length > 0) setSelectedCourse(String(flat[0].course_id || flat[0].course_code || ''));
+            if (flat.length > 0) setSelectedCourse(String(flat[0].course ?? flat[0].course_code ?? ''));
         }).catch(console.error).finally(() => setLoading(false));
     }, [token]);
-    const filteredGrades = selectedCourse
-        ? grades.filter(g => String(g.course_id || g.course_code) === selectedCourse || g.course_code === selectedCourse)
-        : grades;
-    const data = tab === 'grades' ? filteredGrades : results;
-    const { search, setSearch, page, setPage, paginated, filtered, totalPages, pageSize } = useTableFilter(data, ['course_code']);
+    const filterByCourse = (item) => {
+        if (!selectedCourse) return true;
+        const courseKey = String(item.course ?? item.course_code ?? '');
+        return courseKey === selectedCourse || item.course_code === selectedCourse;
+    };
+    const filteredGrades = grades.filter(filterByCourse);
+    const filteredAssessments = assessmentMarks.filter(filterByCourse);
+    const data = tab === 'grades' ? filteredGrades : tab === 'assessments' ? filteredAssessments : results;
+    const { search, setSearch, page, setPage, paginated, filtered, totalPages, pageSize } = useTableFilter(data, ['course_code', 'exam_name']);
     if (loading) return <LoadingSpinner />;
     return (
         <div className="page-container fade-in">
             <PageHeader breadcrumb="DASHBOARD > GRADES" title="My Grades & Results" />
             <div className="application-tabs">
+                <button className={`app-tab ${tab === 'assessments' ? 'active' : ''}`} onClick={() => setTab('assessments')}>Assessment Marks</button>
                 <button className={`app-tab ${tab === 'grades' ? 'active' : ''}`} onClick={() => setTab('grades')}>Course Grades</button>
                 <button className={`app-tab ${tab === 'results' ? 'active' : ''}`} onClick={() => setTab('results')}>Semester Results</button>
             </div>
-            {tab === 'grades' && enrollments.length > 0 && (
+            {(tab === 'grades' || tab === 'assessments') && enrollments.length > 0 && (
                 <div className="field-group" style={{ marginBottom: '12px', maxWidth: '320px' }}>
                     <label className="field-label">Filter by Course</label>
                     <select className="field-input field-select" value={selectedCourse} onChange={e => setSelectedCourse(e.target.value)}>
@@ -162,11 +174,33 @@ export const MyGradesPage = () => {
             <div className="form-card">
                 <div className="data-table-wrapper">
                     <table className="data-table">
-                        <thead><tr>{tab === 'grades' ? <><th>Sr#</th><th>Course</th><th>Grade</th><th>Marks</th></> : <><th>Sr#</th><th>Semester</th><th>CGPA</th><th>Status</th></>}</tr></thead>
+                        <thead><tr>
+                            {tab === 'assessments' ? (
+                                <><th>Sr#</th><th>Course</th><th>Assessment</th><th>Marks</th><th>Status</th></>
+                            ) : tab === 'grades' ? (
+                                <><th>Sr#</th><th>Course</th><th>Grade</th><th>Marks</th><th>%</th></>
+                            ) : (
+                                <><th>Sr#</th><th>Semester</th><th>CGPA</th><th>Status</th></>
+                            )}
+                        </tr></thead>
                         <tbody>
-                            {paginated.length === 0 ? <EmptyRow colSpan={4} icon={<FileIcon />} title="No records" /> : paginated.map((item, i) => (
-                                tab === 'grades' ? (
-                                    <tr key={i}><td>{(page-1)*pageSize+i+1}</td><td>{item.course_code || '—'}</td><td>{item.grade_letter || '—'}</td><td>{item.total_marks ?? '—'}</td></tr>
+                            {paginated.length === 0 ? <EmptyRow colSpan={tab === 'assessments' ? 5 : tab === 'grades' ? 5 : 4} icon={<FileIcon />} title="No records" /> : paginated.map((item, i) => (
+                                tab === 'assessments' ? (
+                                    <tr key={item.marks_id || i}>
+                                        <td>{(page-1)*pageSize+i+1}</td>
+                                        <td>{item.course_code || '—'}</td>
+                                        <td>{item.exam_name || '—'}</td>
+                                        <td>{item.is_absent ? 'Absent' : (item.obtained_marks != null ? `${item.obtained_marks} / ${item.exam_total_marks ?? '—'}` : '—')}</td>
+                                        <td>{item.is_absent ? 'ABSENT' : 'RECORDED'}</td>
+                                    </tr>
+                                ) : tab === 'grades' ? (
+                                    <tr key={item.final_grade_id || i}>
+                                        <td>{(page-1)*pageSize+i+1}</td>
+                                        <td>{item.course_code || '—'}</td>
+                                        <td>{item.grade_letter || '—'}</td>
+                                        <td>{item.total_obtained_marks != null ? `${Number(item.total_obtained_marks).toFixed(1)} / ${Number(item.total_marks).toFixed(1)}` : '—'}</td>
+                                        <td>{item.percentage != null ? `${Number(item.percentage).toFixed(1)}%` : '—'}</td>
+                                    </tr>
                                 ) : (
                                     <tr key={i}><td>{(page-1)*pageSize+i+1}</td><td>{item.semester_name || '—'}</td><td>{item.cgpa || '—'}</td><td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || '—'}</span></td></tr>
                                 )
@@ -493,8 +527,18 @@ export const MyComplaintsPage = () => {
     };
 
     const handleSubmit = async () => {
-        if (!formData.subject.trim() || !formData.description.trim()) {
+        const subject = formData.subject.trim();
+        const description = formData.description.trim();
+        if (!subject || !description) {
             alert('Please fill in subject and description.');
+            return;
+        }
+        if (subject.length < 3) {
+            alert('Subject must be at least 3 characters.');
+            return;
+        }
+        if (description.length < 10) {
+            alert('Description must be at least 10 characters.');
             return;
         }
         if (!formData.category) {
@@ -503,8 +547,8 @@ export const MyComplaintsPage = () => {
         }
         try {
             await submitComplaint({
-                subject: formData.subject,
-                description: formData.description,
+                subject,
+                description,
                 category: parseInt(formData.category, 10),
             }, token);
             showToast('Complaint submitted');
@@ -576,6 +620,9 @@ export const MyComplaintsPage = () => {
                             </>
                         )}
                         {['resolved', 'rejected', 'closed'].includes(selectedComplaint.status) && (
+                            selectedComplaint.has_feedback ? (
+                                <p style={{ marginTop: 16, color: 'var(--text-secondary)' }}>Thank you — your feedback has already been submitted.</p>
+                            ) : (
                             <div style={{ marginTop: 16 }}>
                                 <p><strong>Rate this resolution</strong></p>
                                 <div className="field-group">
@@ -590,9 +637,18 @@ export const MyComplaintsPage = () => {
                                     try {
                                         await submitFeedback(selectedComplaint.complaint_id, { rating: feedbackForm.rating, comments: feedbackForm.comments }, token);
                                         showToast('Feedback submitted');
-                                    } catch (e) { alert(e.response?.data?.error || 'Failed to submit feedback'); }
+                                        setSelectedComplaint({ ...selectedComplaint, has_feedback: true });
+                                        load();
+                                    } catch (e) {
+                                        const msg = e.response?.data?.error
+                                            || e.response?.data?.rating?.[0]
+                                            || Object.values(e.response?.data || {}).flat().join(', ')
+                                            || 'Failed to submit feedback';
+                                        alert(msg);
+                                    }
                                 }}>Submit Feedback</button>
                             </div>
+                            )
                         )}
                     </div>
                 </div></div>
@@ -699,7 +755,9 @@ export const MyAnnouncementsPage = () => {
         <div className="page-container fade-in">
             <PageHeader breadcrumb="DASHBOARD > ANNOUNCEMENTS" title="Campus Announcements" />
             <div className="form-card">
-                {items.length === 0 ? <EmptyRow colSpan={3} title="No announcements" /> : items.map((item, i) => (
+                {items.length === 0 ? (
+                    <p style={{ padding: '24px', textAlign: 'center', color: 'var(--text-secondary)' }}>No announcements</p>
+                ) : items.map((item, i) => (
                     <div key={item.announcement_id || i} style={{ padding: '16px', borderBottom: '1px solid var(--border-color)' }}>
                         <h4 style={{ margin: '0 0 8px' }}>{item.title}</h4>
                         <p style={{ color: 'var(--text-secondary)', margin: '0 0 8px' }}>{item.content}</p>
