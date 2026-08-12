@@ -13,6 +13,12 @@ const getStoredToken = () => sessionStorage.getItem(TOKEN_KEY);
 
 let unauthorizedHandler = null;
 let tokenUpdateHandler = null;
+let refreshPromise = null;
+
+const isAuthRefreshRequest = (config) => {
+  const url = config?.url || '';
+  return url.includes('/auth/refresh/');
+};
 
 export const setUnauthorizedHandler = (handler) => {
   unauthorizedHandler = handler;
@@ -23,37 +29,59 @@ export const setTokenUpdateHandler = (handler) => {
 };
 
 const refreshAccessToken = async () => {
-  const token = getStoredToken();
-  if (!token) return null;
-  try {
-    const response = await axios.post(`${BASE_URL}/auth/refresh/`, {}, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const newToken = response.data?.token;
-    if (newToken) {
-      sessionStorage.setItem(TOKEN_KEY, newToken);
-      if (tokenUpdateHandler) tokenUpdateHandler(newToken);
-      return newToken;
+  if (refreshPromise) return refreshPromise;
+
+  refreshPromise = (async () => {
+    const token = getStoredToken();
+    if (!token) return null;
+    try {
+      const response = await axios.post(`${BASE_URL}/auth/refresh/`, {}, {
+        headers: { Authorization: `Bearer ${token}` },
+        _skipAuthRefresh: true,
+      });
+      const newToken = response.data?.token;
+      if (newToken) {
+        sessionStorage.setItem(TOKEN_KEY, newToken);
+        if (tokenUpdateHandler) tokenUpdateHandler(newToken);
+        return newToken;
+      }
+    } catch {
+      // refresh failed — caller handles logout
     }
-  } catch {
-    // refresh failed — caller handles logout
+    return null;
+  })();
+
+  try {
+    return await refreshPromise;
+  } finally {
+    refreshPromise = null;
   }
-  return null;
 };
 
 axios.interceptors.response.use(
   (response) => response,
   async (error) => {
     const original = error.config;
-    if (error.response?.status === 401 && original && !original._authRetry) {
-      original._authRetry = true;
-      const newToken = await refreshAccessToken();
-      if (newToken) {
-        original.headers = original.headers || {};
-        original.headers.Authorization = `Bearer ${newToken}`;
-        return axios(original);
+    if (!original || original._skipAuthRefresh) {
+      return Promise.reject(error);
+    }
+
+    if (error.response?.status === 401) {
+      if (isAuthRefreshRequest(original)) {
+        if (unauthorizedHandler) unauthorizedHandler();
+        return Promise.reject(error);
       }
-      if (unauthorizedHandler) unauthorizedHandler();
+
+      if (!original._authRetry) {
+        original._authRetry = true;
+        const newToken = await refreshAccessToken();
+        if (newToken) {
+          original.headers = original.headers || {};
+          original.headers.Authorization = `Bearer ${newToken}`;
+          return axios(original);
+        }
+        if (unauthorizedHandler) unauthorizedHandler();
+      }
     }
     return Promise.reject(error);
   },

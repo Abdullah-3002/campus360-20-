@@ -149,6 +149,13 @@ def mark_attendance(request):
     if request.user.user_type == 'teacher' and not teacher_owns_offering(request.user, offering):
         return Response({'error': 'You can only mark attendance for your own offerings.'}, status=status.HTTP_403_FORBIDDEN)
 
+    from examinations.marks_locking import offering_bulk_unlock_active
+    if offering.marks_locked and not offering_bulk_unlock_active(offering):
+        return Response(
+            {'error': 'Final marks submitted — attendance is closed for this course.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
     if not lecture_number:
         lecture_number = _next_lecture_number(offering_id)
 
@@ -196,7 +203,13 @@ def list_attendance(request):
     if request.user.user_type == 'teacher':
         faculty = get_faculty_profile(request.user)
         if faculty:
-            qs = qs.filter(offering__faculty=faculty)
+            qs = qs.filter(
+                offering__faculty=faculty,
+                offering__is_active=True,
+                offering__marks_locked=False,
+            )
+        else:
+            qs = qs.none()
     if offering:
         qs = qs.filter(offering__offering_id=offering)
     qs = _apply_attendance_filters(qs, request)
@@ -253,7 +266,11 @@ def list_attendance_summaries(request):
     if request.user.user_type == 'teacher':
         faculty = get_faculty_profile(request.user)
         if faculty:
-            qs = qs.filter(offering__faculty=faculty)
+            qs = qs.filter(
+                offering__faculty=faculty,
+                offering__is_active=True,
+                offering__marks_locked=False,
+            )
         else:
             qs = qs.none()
     if offering:

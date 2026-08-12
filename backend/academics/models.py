@@ -199,6 +199,18 @@ class CourseOffering(models.Model):
     offering_id        = models.AutoField(primary_key=True)
     course             = models.ForeignKey(Course, on_delete=models.CASCADE, related_name='offerings')
     semester           = models.ForeignKey(Semester, on_delete=models.CASCADE, related_name='offerings')
+    curriculum_semester = models.IntegerField(
+        default=1,
+        help_text='Program curriculum semester this offering serves (user-facing semester number).',
+    )
+    repeat_offering = models.BooleanField(
+        default=False,
+        help_text='True = repeat/improvement section (separate from regular batch).',
+    )
+    cohort_sequence = models.PositiveIntegerField(
+        default=1,
+        help_text='Intake/class sequence when the same course+session+teacher is taught again to a new cohort.',
+    )
     faculty            = models.ForeignKey('faculty.Faculty', on_delete=models.RESTRICT, related_name='course_offerings')
     offering_type      = models.CharField(max_length=30, choices=OFFERING_TYPE_CHOICES, default='theory')
     enrolled_count     = models.IntegerField(default=0)
@@ -209,7 +221,9 @@ class CourseOffering(models.Model):
 
     class Meta:
         db_table = 'course_offering'
-        unique_together = ['course', 'semester', 'faculty']
+        unique_together = [
+            'course', 'semester', 'faculty', 'curriculum_semester', 'repeat_offering', 'cohort_sequence',
+        ]
 
     def __str__(self):
         return f"{self.course.course_code} — {self.semester.semester_name} ({self.faculty})"
@@ -220,11 +234,11 @@ class AcademicPolicy(models.Model):
     policy_id = models.AutoField(primary_key=True)
     min_sgpa_pass = models.DecimalField(
         max_digits=3, decimal_places=2, default=2.0,
-        help_text='Minimum SGPA to pass a semester when no courses failed.',
+        help_text='Minimum SGPA for semester pass standing (independent of individual course fails).',
     )
     min_sgpa_probation = models.DecimalField(
         max_digits=3, decimal_places=2, default=2.0,
-        help_text='If courses failed but SGPA >= this, status is probation instead of fail.',
+        help_text='Minimum SGPA to avoid semester fail; below min_sgpa_pass but above this yields probation.',
     )
     min_cgpa_graduation = models.DecimalField(
         max_digits=3, decimal_places=2, default=2.0,

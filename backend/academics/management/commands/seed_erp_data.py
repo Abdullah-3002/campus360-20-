@@ -118,20 +118,27 @@ class Command(BaseCommand):
         year = today.year
 
         Semester.objects.filter(is_current=True).update(is_current=False)
-        # Current academic term — sole setup path for normal deployments (no admin semester UI).
-        end_date = today + timedelta(days=120)
+        # Single internal active session — curriculum semester is shown in the UI instead.
+        end_date = today + timedelta(days=365 * 8)
         semester, _ = Semester.objects.update_or_create(
-            semester_name=f'Spring {year}',
+            semester_name='Active Session',
             defaults={
                 'academic_year': year,
                 'semester_type': 'spring',
                 'start_date': today,
                 'end_date': end_date,
-                'mid_term_cutoff_date': today + timedelta(days=60),
+                'mid_term_cutoff_date': today + timedelta(days=180),
                 'marks_grace_end_date': end_date + timedelta(days=7),
                 'is_current': True,
             },
         )
+        # Rename legacy Spring/Fall rows so they are not shown as calendar terms.
+        for legacy in Semester.objects.exclude(semester_id=semester.semester_id):
+            name = legacy.semester_name or ''
+            if name.startswith(('Spring ', 'Fall ', 'Summer ')):
+                legacy.semester_name = f'Legacy Session {legacy.semester_id}'
+                legacy.is_current = False
+                legacy.save(update_fields=['semester_name', 'is_current'])
 
         from examinations.models import ExamType
         DEFAULT_EXAM_TYPES = [

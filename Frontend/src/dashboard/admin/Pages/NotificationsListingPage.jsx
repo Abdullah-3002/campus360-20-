@@ -3,12 +3,14 @@ import { useAuth } from '../../../context/AuthContext';
 import { listAnnouncements, createAnnouncement } from '../../../services/notificationsService';
 import { normalizeList } from '../../../services/api';
 import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate } from '../../shared/helpers';
+import SystemNotificationsInbox from '../../shared/SystemNotificationsInbox';
 import ModalPortal from '../../shared/ModalPortal';
 import { PlusIcon, BellIcon, XIcon } from '../../Icons';
 
 const NotificationsListingPage = () => {
     const { token } = useAuth();
     const { showToast, Toast } = useToast();
+    const [tab, setTab] = useState('inbox');
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
     const [showModal, setShowModal] = useState(false);
@@ -51,14 +53,22 @@ const NotificationsListingPage = () => {
         } finally { setSubmitting(false); }
     };
 
-    if (loading) return <LoadingSpinner message="Loading announcements..." />;
+    if (loading && tab === 'announcements') return <LoadingSpinner message="Loading announcements..." />;
 
     return (
         <div className="page-container fade-in">
             {Toast}
             <PageHeader breadcrumb="DASHBOARD > NOTIFICATIONS" title="Announcements & Notifications" />
+            <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+                <button type="button" className={tab === 'inbox' ? 'btn-save' : 'btn-secondary'} onClick={() => setTab('inbox')}>System Inbox</button>
+                <button type="button" className={tab === 'announcements' ? 'btn-save' : 'btn-secondary'} onClick={() => setTab('announcements')}>Announcements</button>
+            </div>
+            {tab === 'inbox' ? (
+                <SystemNotificationsInbox />
+            ) : (
+            <>
             <p style={{ color: 'var(--text-secondary)', marginBottom: '16px' }}>
-                Publish campus announcements. In-app notifications are sent automatically by the system; this page is for announcements only.
+                Publish campus-wide announcements. Recipients also receive an inbox notification automatically.
             </p>
             <div className="form-card">
                 <div className="table-toolbar">
@@ -111,6 +121,8 @@ const NotificationsListingPage = () => {
                     </div>
                 </div>
             )} />
+            </>
+            )}
         </div>
     );
 };

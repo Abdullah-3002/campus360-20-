@@ -7,14 +7,11 @@ import {
 } from '../../../services/examinationsService';
 import { listSemesters } from '../../../services/academicsService';
 import { normalizeList } from '../../../services/api';
-import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass } from '../../shared/helpers';
+import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass, formatCurriculumSemester } from '../../shared/helpers';
 import ModalPortal from '../../shared/ModalPortal';
 import { FileTextIcon, XIcon } from '../../Icons';
 
-const formatSemesterNumber = (item) => {
-    if (item?.semester_number != null) return `Semester ${item.semester_number}`;
-    return item?.semester_name || '—';
-};
+const formatSemesterNumber = (item) => formatCurriculumSemester(item);
 
 const ExaminationsListingPage = () => {
     const { token } = useAuth();

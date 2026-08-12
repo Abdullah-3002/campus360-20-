@@ -1,14 +1,16 @@
 from rest_framework import serializers
 from .models import Enrollment, CourseRegistration, RepeatCourseRequest
 from .promotion import get_student_semester_credit_summary
+from academics.session_utils import format_curriculum_semester, curriculum_semester_for_course
 
 
 class CourseRegistrationSerializer(serializers.ModelSerializer):
     course_code   = serializers.CharField(source='course.course_code', read_only=True)
     course_name   = serializers.CharField(source='course.course_name', read_only=True)
     faculty_name  = serializers.SerializerMethodField()
-    semester_name = serializers.CharField(source='enrollment.semester.semester_name', read_only=True)
-    academic_term = serializers.CharField(source='enrollment.semester.semester_name', read_only=True)
+    semester_name = serializers.SerializerMethodField()
+    semester_label = serializers.SerializerMethodField()
+    academic_term = serializers.SerializerMethodField()
     curriculum_semester = serializers.SerializerMethodField()
     credit_hours  = serializers.IntegerField(source='course.credit_hours', read_only=True)
     registration_type_display = serializers.CharField(source='get_registration_type_display', read_only=True)
@@ -18,34 +20,49 @@ class CourseRegistrationSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['registration_id', 'registration_date', 'student', 'created_at']
 
+    def _curriculum_semester_number(self, obj):
+        return curriculum_semester_for_course(obj.student.program, obj.course)
+
     def get_faculty_name(self, obj):
         from academics.display_utils import offering_teacher_name
         return offering_teacher_name(obj.offering, default='—') if obj.offering_id else '—'
 
     def get_curriculum_semester(self, obj):
-        from academics.models import ProgramCourse
-        sem_num = ProgramCourse.objects.filter(
-            program=obj.student.program_id,
-            course=obj.course_id,
-        ).order_by('semester_number').values_list('semester_number', flat=True).first()
-        return sem_num or obj.student.current_semester
+        return self._curriculum_semester_number(obj)
+
+    def get_semester_name(self, obj):
+        return format_curriculum_semester(self._curriculum_semester_number(obj))
+
+    def get_semester_label(self, obj):
+        return format_curriculum_semester(self._curriculum_semester_number(obj))
+
+    def get_academic_term(self, obj):
+        return format_curriculum_semester(self._curriculum_semester_number(obj))
 
 
 class EnrollmentSerializer(serializers.ModelSerializer):
     course_registrations = CourseRegistrationSerializer(many=True, read_only=True)
-    semester_name        = serializers.CharField(source='semester.semester_name', read_only=True)
+    semester_name        = serializers.SerializerMethodField()
+    semester_label       = serializers.SerializerMethodField()
 
     class Meta:
         model = Enrollment
         fields = '__all__'
         read_only_fields = ['enrollment_id', 'enrollment_date', 'created_at']
 
+    def get_semester_name(self, obj):
+        return format_curriculum_semester(obj.student.current_semester)
+
+    def get_semester_label(self, obj):
+        return format_curriculum_semester(obj.student.current_semester)
+
 
 class RepeatCourseRequestSerializer(serializers.ModelSerializer):
     course_code = serializers.CharField(source='course.course_code', read_only=True)
     course_name = serializers.CharField(source='course.course_name', read_only=True)
     credit_hours = serializers.IntegerField(source='course.credit_hours', read_only=True)
-    semester_name = serializers.CharField(source='semester.semester_name', read_only=True)
+    semester_name = serializers.SerializerMethodField()
+    semester_label = serializers.SerializerMethodField()
     student_name = serializers.CharField(source='student.user.username', read_only=True)
     registration_number = serializers.CharField(source='student.registration_number', read_only=True)
     enrolled_credit_hours = serializers.SerializerMethodField()
@@ -58,6 +75,12 @@ class RepeatCourseRequestSerializer(serializers.ModelSerializer):
         model = RepeatCourseRequest
         fields = '__all__'
         read_only_fields = ['request_id', 'requested_at', 'reviewed_by', 'reviewed_at']
+
+    def get_semester_name(self, obj):
+        return format_curriculum_semester(obj.student.current_semester)
+
+    def get_semester_label(self, obj):
+        return format_curriculum_semester(obj.student.current_semester)
 
     def _credit_summary(self, obj):
         cache = getattr(self, '_credit_cache', None)

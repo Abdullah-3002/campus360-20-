@@ -18,9 +18,12 @@ def get_academic_policy():
 
 
 def semester_status_from_sgpa(sgpa: Decimal, fail_count: int, policy=None) -> str:
-    """Map SGPA + failed courses to pass / probation / fail."""
+    """
+    Semester standing from SGPA only (failed courses still require repeat separately).
+    Probation applies when SGPA is below the pass threshold, not merely because a course failed.
+    """
     policy = policy or get_academic_policy()
-    if fail_count <= 0:
+    if sgpa >= policy.min_sgpa_pass:
         return 'pass'
     if sgpa >= policy.min_sgpa_probation:
         return 'probation'

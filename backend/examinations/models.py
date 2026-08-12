@@ -147,6 +147,14 @@ class Result(models.Model):
     status                      = models.CharField(max_length=20, choices=STATUS_CHOICES)
     is_published                = models.BooleanField(default=False)
     promotion_applied           = models.BooleanField(default=False)
+    promotion_pending           = models.BooleanField(
+        default=False,
+        help_text='Admin approved promotion; awaiting target semester fee payment.',
+    )
+    pending_promotion_semester  = models.IntegerField(
+        null=True, blank=True,
+        help_text='Curriculum semester number student will move to once fee is paid.',
+    )
     published_date              = models.DateField(null=True, blank=True)
     published_by                = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,

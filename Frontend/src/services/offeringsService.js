@@ -12,8 +12,11 @@ export const getMyOfferingsForMarks = (token) =>
 export const submitFinalMarks = (offeringId, token) =>
     apiPost(`${BASE}/${offeringId}/submit-marks/`, {}, token);
 
-export const getOfferingStudents = (offeringId, token, attendanceDate = '') => {
-  const qs = attendanceDate ? `?attendance_date=${encodeURIComponent(attendanceDate)}` : '';
+export const getOfferingStudents = (offeringId, token, attendanceDate = '', forMarks = false) => {
+  const params = new URLSearchParams();
+  if (attendanceDate) params.set('attendance_date', attendanceDate);
+  if (forMarks) params.set('for_marks', '1');
+  const qs = params.toString() ? `?${params.toString()}` : '';
   return apiGet(`${BASE}/${offeringId}/students/${qs}`, token);
 };
 

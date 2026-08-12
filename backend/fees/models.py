@@ -36,6 +36,10 @@ class Challan(models.Model):
     challan_number = models.CharField(max_length=50, unique=True)
     student        = models.ForeignKey('students.Student', on_delete=models.RESTRICT, related_name='challans')
     semester       = models.ForeignKey('academics.Semester', on_delete=models.RESTRICT, related_name='challans')
+    curriculum_semester = models.IntegerField(
+        default=1,
+        help_text='Curriculum semester number this fee covers (distinct from academic term).',
+    )
     issue_date     = models.DateField(auto_now_add=True)
     due_date       = models.DateField()
     late_fee       = models.DecimalField(max_digits=10, decimal_places=2, default=0)
@@ -51,3 +55,4 @@ class Challan(models.Model):
 
     class Meta:
         db_table = 'challan'
+        unique_together = ['student', 'semester', 'curriculum_semester']

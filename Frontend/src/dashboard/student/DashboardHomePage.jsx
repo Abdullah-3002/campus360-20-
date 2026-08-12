@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 
 import { useAuth } from '../../context/AuthContext';
 
-import { myEnrollments, getMyAcademicStatus } from '../../services/enrollmentsService';
+import { myEnrollments, getMyAcademicStatus, flattenActiveEnrollments } from '../../services/enrollmentsService';
 
 import { myFinalGrades, myResults } from '../../services/examinationsService';
 
@@ -22,13 +22,7 @@ import { CheckIcon, UserIcon, BookIcon, ClipboardIcon, FileIcon, BellIcon, Arrow
 
 
 
-const flattenEnrollments = (enrollments) =>
-
-    enrollments.flatMap(e =>
-
-        (e.course_registrations || []).map(r => ({ ...r, semester_name: e.semester_name }))
-
-    );
+const flattenEnrollments = flattenActiveEnrollments;
 
 
 
@@ -68,7 +62,7 @@ const StudentDashboardHomePage = ({ onNavigate, isGraduated = false }) => {
 
                 const count = (r) => r.status === 'fulfilled' ? normalizeList(r.value).length : 0;
 
-                const enrData = enr.status === 'fulfilled' ? normalizeList(enr.value) : [];
+                const enrData = enr.status === 'fulfilled' ? enr.value : {};
 
                 const courseCount = flattenEnrollments(enrData).length;
 

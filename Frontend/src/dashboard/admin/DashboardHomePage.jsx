@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { getDashboardStats } from '../../services/dashboardService';
 import { listSemesters } from '../../services/academicsService';
+import { listNotifications } from '../../services/notificationsService';
+import { normalizeList } from '../../services/api';
 import {
     BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell,
 } from 'recharts';
@@ -15,6 +17,7 @@ const AdminDashboardHomePage = ({ onNavigate }) => {
     const [semesters, setSemesters] = useState([]);
     const [semesterId, setSemesterId] = useState('');
     const [stats, setStats] = useState(null);
+    const [unreadNotifs, setUnreadNotifs] = useState(0);
     const didInitSemester = useRef(false);
 
     const load = useCallback(async () => {
@@ -22,11 +25,13 @@ const AdminDashboardHomePage = ({ onNavigate }) => {
         setLoading(true);
         try {
             const params = semesterId ? `?semester=${semesterId}` : '';
-            const [data, sem] = await Promise.all([
+            const [data, sem, notifs] = await Promise.all([
                 getDashboardStats(token, params),
                 listSemesters(token),
+                listNotifications(token),
             ]);
             setStats(data);
+            setUnreadNotifs(normalizeList(notifs).filter(n => !n.is_read).length);
             const semList = Array.isArray(sem) ? sem : (sem?.results || sem || []);
             setSemesters(semList);
             if (!didInitSemester.current && !semesterId && data?.semester?.semester_id) {
@@ -56,6 +61,7 @@ const AdminDashboardHomePage = ({ onNavigate }) => {
         { label: 'Course Registrations', value: summary.enrollments ?? 0, icon: <FileIcon />, color: '#4169E1', bg: '#eef2ff' },
         { label: 'Open Complaints', value: summary.complaints_open ?? 0, icon: <BellIcon size={20} />, color: '#ef4444', bg: '#fef2f2' },
         { label: 'Pending Challans', value: summary.challans_pending ?? 0, icon: <FileIcon />, color: '#fbbf24', bg: '#fffbeb' },
+        { label: 'Unread Notifications', value: unreadNotifs, icon: <BellIcon size={20} />, color: '#06b6d4', bg: '#ecfeff', nav: 'notifications' },
     ];
 
     const programData = (stats?.students_by_program || []).map(r => ({
@@ -90,10 +96,10 @@ const AdminDashboardHomePage = ({ onNavigate }) => {
                         value={semesterId}
                         onChange={e => setSemesterId(e.target.value)}
                     >
-                        <option value="">All semesters (enrollments)</option>
-                        {semesters.map(s => (
+                        <option value="">Current enrollments</option>
+                        {semesters.filter(s => s.is_current).map(s => (
                             <option key={s.semester_id} value={s.semester_id}>
-                                {s.semester_name}{s.is_current ? ' (Current)' : ''}
+                                Active Session
                             </option>
                         ))}
                     </select>
@@ -158,7 +164,6 @@ const AdminDashboardHomePage = ({ onNavigate }) => {
                 <div className="form-card dashboard-chart-card">
                     <h3 className="chart-title">
                         Top Courses by Enrollment
-                        {stats?.semester?.semester_name && ` — ${stats.semester.semester_name}`}
                     </h3>
                     {courseData.length === 0 ? (
                         <p className="chart-empty">No enrollments for selected semester</p>
@@ -178,7 +183,6 @@ const AdminDashboardHomePage = ({ onNavigate }) => {
                 <div className="form-card dashboard-chart-card">
                     <h3 className="chart-title">
                         Faculty Course Load
-                        {stats?.semester?.semester_name && ` — ${stats.semester.semester_name}`}
                     </h3>
                     {facultyLoad.length === 0 ? (
                         <p className="chart-empty">No course assignments</p>

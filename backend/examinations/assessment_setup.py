@@ -15,6 +15,15 @@ _CATEGORY_BY_PERIOD = {
     'final': 'final',
 }
 
+CONTINUOUS_CATEGORIES = ('quiz', 'assignment', 'presentation')
+REQUIRED_TOTAL_WEIGHT = Decimal('100')
+FIXED_MID_WEIGHT = Decimal('30')
+FIXED_FINAL_WEIGHT = Decimal('40')
+FIXED_MID_TOTAL_MARKS = Decimal('30')
+FIXED_FINAL_TOTAL_MARKS = Decimal('40')
+FIXED_MID_PASSING_MARKS = Decimal('15')
+FIXED_FINAL_PASSING_MARKS = Decimal('20')
+
 
 def _exam_date_for_period(semester: Semester, period: str):
     start = semester.start_date
@@ -36,6 +45,24 @@ def _defaults_for_exam_type(exam_type: ExamType, semester: Semester) -> dict:
     category = _CATEGORY_BY_PERIOD.get(period)
     if period == 'pre_mid':
         return None
+    if period == 'mid_term':
+        return {
+            'exam_name': exam_type.type_name,
+            'exam_date': _exam_date_for_period(semester, period),
+            'assessment_category': category,
+            'total_marks': FIXED_MID_TOTAL_MARKS,
+            'passing_marks': FIXED_MID_PASSING_MARKS,
+            'weight_percentage': FIXED_MID_WEIGHT,
+        }
+    if period == 'final':
+        return {
+            'exam_name': exam_type.type_name,
+            'exam_date': _exam_date_for_period(semester, period),
+            'assessment_category': category,
+            'total_marks': FIXED_FINAL_TOTAL_MARKS,
+            'passing_marks': FIXED_FINAL_PASSING_MARKS,
+            'weight_percentage': FIXED_FINAL_WEIGHT,
+        }
     return {
         'exam_name': exam_type.type_name,
         'exam_date': _exam_date_for_period(semester, period),
@@ -77,7 +104,54 @@ def ensure_offering_assessments(offering, created_by=None) -> dict:
         )
         created += 1
 
+    sync_mid_final_exam_defaults(offering)
+
     return {'created': created, 'skipped': skipped, 'offering_id': offering.offering_id}
+
+
+def sync_mid_final_exam_defaults(offering) -> int:
+    """Align mid (30) / final (40) totals, weights, passing marks; rescale marks if total changes."""
+    from .marks_locking import resolve_marks_period, PERIOD_MID_TERM, PERIOD_FINAL
+    from .models import Marks
+
+    updated = 0
+    for exam in Examination.objects.filter(offering=offering).select_related('exam_type'):
+        period = resolve_marks_period(exam.exam_type)
+        updates = {}
+        if period == PERIOD_MID_TERM:
+            if exam.assessment_category != 'mid_term':
+                updates['assessment_category'] = 'mid_term'
+            if exam.weight_percentage != FIXED_MID_WEIGHT:
+                updates['weight_percentage'] = FIXED_MID_WEIGHT
+            if exam.total_marks != FIXED_MID_TOTAL_MARKS:
+                updates['total_marks'] = FIXED_MID_TOTAL_MARKS
+            if exam.passing_marks != FIXED_MID_PASSING_MARKS:
+                updates['passing_marks'] = FIXED_MID_PASSING_MARKS
+        elif period == PERIOD_FINAL:
+            if exam.assessment_category != 'final':
+                updates['assessment_category'] = 'final'
+            if exam.weight_percentage != FIXED_FINAL_WEIGHT:
+                updates['weight_percentage'] = FIXED_FINAL_WEIGHT
+            if exam.total_marks != FIXED_FINAL_TOTAL_MARKS:
+                updates['total_marks'] = FIXED_FINAL_TOTAL_MARKS
+            if exam.passing_marks != FIXED_FINAL_PASSING_MARKS:
+                updates['passing_marks'] = FIXED_FINAL_PASSING_MARKS
+        if not updates:
+            continue
+
+        old_total = exam.total_marks
+        new_total = updates.get('total_marks', old_total)
+        if 'total_marks' in updates and old_total and new_total != old_total:
+            ratio = Decimal(str(new_total)) / Decimal(str(old_total))
+            for mark in Marks.objects.filter(exam=exam, obtained_marks__isnull=False):
+                mark.obtained_marks = round(Decimal(str(mark.obtained_marks)) * ratio, 2)
+                mark.save(update_fields=['obtained_marks'])
+
+        for field, value in updates.items():
+            setattr(exam, field, value)
+        exam.save(update_fields=list(updates.keys()))
+        updated += 1
+    return updated
 
 
 @transaction.atomic
@@ -172,10 +246,34 @@ def get_semester_assessment_status(semester_id) -> dict:
     }
 
 
-CONTINUOUS_CATEGORIES = ('quiz', 'assignment', 'presentation')
-REQUIRED_TOTAL_WEIGHT = Decimal('100')
-FIXED_MID_WEIGHT = Decimal('30')
-FIXED_FINAL_WEIGHT = Decimal('40')
+def resolve_exam_weight_percentage(exam) -> Decimal:
+    """Course weight % for an exam (mid=30, final=40, CA uses exam.weight_percentage)."""
+    if exam.assessment_category == 'mid_term':
+        return FIXED_MID_WEIGHT
+    if exam.assessment_category == 'final':
+        return FIXED_FINAL_WEIGHT
+    if exam.weight_percentage is not None:
+        return Decimal(str(exam.weight_percentage))
+    if exam.exam_type_id and exam.exam_type.weightage_percentage is not None:
+        return Decimal(str(exam.exam_type.weightage_percentage))
+    return Decimal('0')
+
+
+def compute_weighted_mark_points(obtained_marks, total_marks, weight_percentage, *, is_absent=False):
+    """
+    Course contribution points (out of weight_percentage toward course total 100).
+    e.g. mid 15/30 at 30% → 15.00 / 30.00; quiz 5/10 at 10% → 5.00 / 10.00
+    """
+    if is_absent or obtained_marks is None or not total_marks:
+        return None, None
+    obtained = Decimal(str(obtained_marks))
+    total = Decimal(str(total_marks))
+    weight = Decimal(str(weight_percentage))
+    if total <= 0:
+        return None, None
+    points = round((obtained / total) * weight, 2)
+    max_pts = round(weight, 2)
+    return points, max_pts
 
 
 def get_promotion_relevant_examinations(offering):

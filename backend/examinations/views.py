@@ -105,25 +105,7 @@ def list_examinations(request):
                 status=status.HTTP_403_FORBIDDEN,
             )
         from .assessment_setup import ensure_offering_assessments
-        from .marks_locking import resolve_marks_period, PERIOD_MID_TERM, PERIOD_FINAL
         ensure_offering_assessments(owned_offering, created_by=request.user)
-        for exam in Examination.objects.filter(offering=owned_offering).select_related('exam_type'):
-            period = resolve_marks_period(exam.exam_type)
-            updates = {}
-            if period == PERIOD_MID_TERM:
-                if exam.assessment_category != 'mid_term':
-                    updates['assessment_category'] = 'mid_term'
-                if exam.weight_percentage != Decimal('30'):
-                    updates['weight_percentage'] = Decimal('30')
-            elif period == PERIOD_FINAL:
-                if exam.assessment_category != 'final':
-                    updates['assessment_category'] = 'final'
-                if exam.weight_percentage != Decimal('40'):
-                    updates['weight_percentage'] = Decimal('40')
-            if updates:
-                for field, value in updates.items():
-                    setattr(exam, field, value)
-                exam.save(update_fields=list(updates.keys()))
 
     semester = request.query_params.get('semester')
     if semester:
@@ -313,10 +295,13 @@ def _get_exam_for_marks(exam_id):
 
 
 def _grade_for_percentage(pct):
-    for g in Grade.objects.all().order_by('-min_percentage'):
-        if pct >= g.min_percentage:
-            return g
-    return Grade.objects.order_by('min_percentage').first()
+    from examinations.results_pipeline import grade_for_percentage
+    return grade_for_percentage(pct)
+
+
+def _compute_offering_final_grades(offering):
+    from examinations.results_pipeline import compute_offering_final_grades
+    return compute_offering_final_grades(offering)
 
 
 def _exam_weight_percentage(exam) -> Decimal:
@@ -325,68 +310,13 @@ def _exam_weight_percentage(exam) -> Decimal:
     return exam.exam_type.weightage_percentage
 
 
-def _compute_offering_final_grades(offering):
-    exams = Examination.objects.select_related('exam_type').filter(offering=offering)
-    if not exams.exists():
-        return {'created': 0, 'updated': 0}
-
-    regs = CourseRegistration.objects.filter(offering=offering, status='registered').select_related('student')
-    created, updated = 0, 0
-
-    for reg in regs:
-        total_obtained = Decimal('0')
-        total_possible = Decimal('0')
-        for exam in exams:
-            weight = _exam_weight_percentage(exam) / Decimal('100')
-            mark = Marks.objects.filter(exam=exam, student=reg.student).first()
-            if mark and not mark.is_absent and mark.obtained_marks is not None:
-                total_obtained += mark.obtained_marks * weight
-            total_possible += exam.total_marks * weight
-
-        if total_possible <= 0:
-            continue
-
-        percentage = (total_obtained / total_possible) * Decimal('100')
-        grade_obj = _grade_for_percentage(percentage)
-        status_val = grade_obj.status if grade_obj else 'fail'
-
-        fg, was_created = FinalGrade.objects.update_or_create(
-            registration=reg,
-            defaults={
-                'student': reg.student,
-                'course': offering.course,
-                'semester': offering.semester,
-                'total_obtained_marks': total_obtained,
-                'total_marks': total_possible,
-                'percentage': percentage,
-                'grade': grade_obj,
-                'status': status_val,
-            },
-        )
-        from examinations.results_pipeline import sync_registration_from_final_grade
-        sync_registration_from_final_grade(fg)
-        if was_created:
-            created += 1
-        else:
-            updated += 1
-
-    return {'created': created, 'updated': updated}
-
-
 def _sync_student_cgpa(student):
-    results = Result.objects.filter(student=student, is_published=True).order_by('-semester__academic_year', '-semester__semester_type')
-    if not results.exists():
-        return
-    latest = results.first()
-    earned = sum(
-        fg.registration.course.credit_hours
-        for fg in FinalGrade.objects.filter(
-            student=student, status='pass'
-        ).select_related('registration__course')
+    from examinations.results_pipeline import (
+        compute_student_cgpa,
+        compute_student_earned_credit_hours,
+        refresh_student_academic_record,
     )
-    student.cgpa = latest.cgpa or Decimal('0')
-    student.total_credit_hours_completed = earned
-    student.save(update_fields=['cgpa', 'total_credit_hours_completed'])
+    refresh_student_academic_record(student)
 
 
 @api_view(['GET'])
@@ -409,12 +339,18 @@ def marks_lock_status(request):
             if not faculty or exam.offering.faculty_id != faculty.faculty_id:
                 return Response({'error': 'Not your section.'}, status=status.HTTP_403_FORBIDDEN)
         student_id = request.query_params.get('student_id')
-        base = exam_edit_status(exam, request.user, student_id=int(student_id) if student_id else None)
+        parsed_student_id = None
+        if student_id:
+            try:
+                parsed_student_id = int(student_id)
+            except (TypeError, ValueError):
+                return Response({'error': 'Invalid student_id.'}, status=status.HTTP_400_BAD_REQUEST)
+        base = exam_edit_status(exam, request.user, student_id=parsed_student_id)
         if student_id:
             return Response(base)
-        from enrollments.models import CourseRegistration
+        from enrollments.repeat_utils import roster_eligible_registrations
         students = []
-        for reg in CourseRegistration.objects.filter(offering=exam.offering, status='registered').select_related('student'):
+        for reg in roster_eligible_registrations(exam.offering).select_related('student'):
             st = exam_edit_status(exam, request.user, student_id=reg.student_id)
             students.append({
                 'student_id': reg.student_id,
@@ -581,7 +517,6 @@ def my_final_grades(request):
     published = published_semester_ids_for(student)
     locked_registration_ids = CourseRegistration.objects.filter(
         student=student,
-        status='registered',
         offering__marks_locked=True,
     ).values_list('registration_id', flat=True)
     grades = FinalGrade.objects.select_related('course', 'semester', 'grade').filter(
@@ -603,16 +538,18 @@ def my_assessment_marks(request):
     except Student.DoesNotExist:
         return Response({'error': 'No student record found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    from enrollments.models import CourseRegistration
+    from django.db.models import Q
     from .serializers import StudentMarksSerializer
 
     offering_ids = CourseRegistration.objects.filter(
-        student=student, status='registered',
-    ).values_list('offering_id', flat=True)
+        student=student,
+    ).filter(
+        Q(status='registered') | Q(offering__marks_locked=True),
+    ).values_list('offering_id', flat=True).distinct()
     marks = Marks.objects.filter(
         student=student,
         exam__offering_id__in=offering_ids,
-    ).select_related('exam', 'exam__course').order_by(
+    ).select_related('exam', 'exam__course', 'exam__exam_type').order_by(
         'exam__course__course_code', 'exam__exam_name',
     )
     return Response(StudentMarksSerializer(marks, many=True).data)

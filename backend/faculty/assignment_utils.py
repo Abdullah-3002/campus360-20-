@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from django.db import IntegrityError
+from django.db.models import Max
 
 from academics.models import CourseOffering
+from academics.session_utils import curriculum_semester_for_course
 from faculty.models import FacultyCourseAssignment
 
 
@@ -51,11 +53,87 @@ def get_assigned_faculty(course, program):
     return assignment.faculty if assignment else None
 
 
-def resolve_offering_for_enrollment(course, program, semester, warnings, notify_user=None):
+def offering_is_reusable_for_enrollment(offering, curriculum_semester) -> bool:
+    """
+    True when new regular students can join this offering.
+    Empty or finished classes (prior cohort promoted) are not reused.
+    """
+    if not offering or not offering.is_active:
+        return False
+    from enrollments.repeat_utils import roster_eligible_registrations
+
+    regs = roster_eligible_registrations(offering).select_related('student')
+    if not regs.exists():
+        return False
+    return all(reg.student.current_semester == curriculum_semester for reg in regs)
+
+
+def _offering_queryset(
+    course, semester, faculty, curriculum_semester, repeat_offering, *, is_active=True,
+):
+    qs = CourseOffering.objects.filter(
+        course=course,
+        semester=semester,
+        faculty=faculty,
+        curriculum_semester=curriculum_semester,
+        repeat_offering=repeat_offering,
+    )
+    if is_active is not None:
+        qs = qs.filter(is_active=is_active)
+    return qs.order_by('-cohort_sequence', '-offering_id')
+
+
+def _find_reusable_regular_offering(course, semester, faculty, curriculum_semester):
+    for offering in _offering_queryset(
+        course, semester, faculty, curriculum_semester, repeat_offering=False,
+    ):
+        if offering_is_reusable_for_enrollment(offering, curriculum_semester):
+            return offering
+    return None
+
+
+def _find_repeat_offering(course, semester, faculty, curriculum_semester):
+    """Repeat sections intentionally mix students from different curriculum stages."""
+    return _offering_queryset(
+        course, semester, faculty, curriculum_semester, repeat_offering=True,
+    ).first()
+
+
+def _next_cohort_sequence(course, semester, faculty, curriculum_semester, repeat_offering) -> int:
+    current = _offering_queryset(
+        course, semester, faculty, curriculum_semester, repeat_offering, is_active=None,
+    ).aggregate(max_seq=Max('cohort_sequence'))['max_seq']
+    return (current or 0) + 1
+
+
+def _create_offering(course, semester, faculty, curriculum_semester, repeat_offering):
+    offering = CourseOffering.objects.create(
+        course=course,
+        semester=semester,
+        faculty=faculty,
+        curriculum_semester=curriculum_semester,
+        repeat_offering=repeat_offering,
+        cohort_sequence=_next_cohort_sequence(
+            course, semester, faculty, curriculum_semester, repeat_offering,
+        ),
+        offering_type='theory',
+        is_active=True,
+    )
+    from examinations.assessment_setup import ensure_offering_assessments
+    ensure_offering_assessments(offering)
+    return offering
+
+
+def resolve_offering_for_enrollment(
+    course, program, semester, warnings, notify_user=None, *,
+    curriculum_semester=None, repeat_offering=False,
+):
     """
     Pick or create a CourseOffering using the teacher assigned to this program+course.
+    Regular offerings auto-split when the previous cohort has finished and moved on.
     Returns None and appends to warnings if no teacher is assigned.
     """
+    sem_num = curriculum_semester or curriculum_semester_for_course(program, course)
     faculty = get_assigned_faculty(course, program)
     if not faculty:
         warnings.append(
@@ -66,38 +144,67 @@ def resolve_offering_for_enrollment(course, program, semester, warnings, notify_
             _notify_missing_teacher(notify_user, course, program)
         return None
 
-    offering, created = CourseOffering.objects.get_or_create(
-        course=course,
-        semester=semester,
-        faculty=faculty,
-        defaults={
-            'offering_type': 'theory',
-            'is_active': True,
-        },
-    )
-    if created:
-        from examinations.assessment_setup import ensure_offering_assessments
-        ensure_offering_assessments(offering)
+    if repeat_offering:
+        offering = _find_repeat_offering(course, semester, faculty, sem_num)
+        if not offering:
+            offering = _create_offering(course, semester, faculty, sem_num, repeat_offering=True)
+        else:
+            from examinations.assessment_setup import ensure_offering_assessments
+            ensure_offering_assessments(offering)
+        return offering
+
+    offering = _find_reusable_regular_offering(course, semester, faculty, sem_num)
+    if not offering:
+        offering = _create_offering(course, semester, faculty, sem_num, repeat_offering=False)
     return offering
 
 
-def pick_offering_for_student(course, program, semester, student, warnings):
-    """Prefer offering with assigned faculty."""
+def pick_offering_for_student(
+    course, program, semester, student, warnings, *,
+    curriculum_semester=None, repeat_offering=False,
+):
+    """Prefer a live cohort offering with assigned faculty for the curriculum semester."""
+    sem_num = curriculum_semester or curriculum_semester_for_course(program, course)
     faculty = get_assigned_faculty(course, program)
     if faculty:
-        offering = CourseOffering.objects.filter(
-            course=course, semester=semester, faculty=faculty, is_active=True,
-        ).first()
+        if repeat_offering:
+            offering = _find_repeat_offering(course, semester, faculty, sem_num)
+        else:
+            offering = _find_reusable_regular_offering(course, semester, faculty, sem_num)
         if not offering:
             offering = resolve_offering_for_enrollment(
                 course, program, semester, warnings,
+                curriculum_semester=sem_num,
+                repeat_offering=repeat_offering,
             )
         if offering:
             return offering
 
+    if repeat_offering:
+        return CourseOffering.objects.filter(
+            course=course,
+            semester=semester,
+            curriculum_semester=sem_num,
+            repeat_offering=True,
+            is_active=True,
+        ).order_by('-cohort_sequence', '-offering_id').first()
+
+    for offering in CourseOffering.objects.filter(
+        course=course,
+        semester=semester,
+        curriculum_semester=sem_num,
+        repeat_offering=False,
+        is_active=True,
+    ).order_by('-cohort_sequence', '-offering_id'):
+        if offering_is_reusable_for_enrollment(offering, sem_num):
+            return offering
     return CourseOffering.objects.filter(
-        course=course, semester=semester, is_active=True,
-    ).order_by('offering_id').first()
+        course=course,
+        semester=semester,
+        curriculum_semester=sem_num,
+        repeat_offering=False,
+        is_active=True,
+    ).order_by('-cohort_sequence', '-offering_id').first()
 
 
 def _notify_missing_teacher(admin_user, course, program):

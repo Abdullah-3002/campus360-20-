@@ -60,6 +60,23 @@ export const formatDate = (dateString) => {
     });
 };
 
+/** User-facing semester label — curriculum semester number only. */
+export const formatCurriculumSemester = (itemOrNumber) => {
+    if (itemOrNumber == null) return '—';
+    if (typeof itemOrNumber === 'object') {
+        const item = itemOrNumber;
+        if (item.semester_label) return item.semester_label;
+        if (item.curriculum_semester != null) return `Semester ${item.curriculum_semester}`;
+        if (item.current_semester != null) return `Semester ${item.current_semester}`;
+        if (item.semester_number != null) return `Semester ${item.semester_number}`;
+        if (typeof item.semester_name === 'string' && /^Semester\s+\d+/i.test(item.semester_name)) {
+            return item.semester_name;
+        }
+        return '—';
+    }
+    return `Semester ${itemOrNumber}`;
+};
+
 export const getStatusBadgeClass = (status) => {
     const s = status?.toLowerCase()?.replace(/\s+/g, '_');
     switch (s) {
@@ -111,3 +128,14 @@ export const EmptyRow = ({ colSpan, icon, title, subtitle }) => (
         </td>
     </tr>
 );
+
+/** Teacher offering dropdown / table label (Regular vs Repeat). */
+export const formatOfferingLabel = (offering) => {
+    if (!offering) return '—';
+    if (offering.display_label) return offering.display_label;
+    const kind = offering.offering_type_label
+        || (offering.repeat_offering ? 'Repeat' : 'Regular');
+    const code = offering.course_code || 'Course';
+    const name = offering.course_name || offering.program_code || '';
+    return name ? `${code} — ${name} (${kind})` : `${code} (${kind})`;
+};

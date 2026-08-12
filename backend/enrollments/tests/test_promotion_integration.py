@@ -158,24 +158,29 @@ class SemesterFeePromotionIntegrationTests(TestDataMixin, TestCase):
         # No paid challan → promotion deferred
         promo = promote_student_after_published_result(self.student, self.semester, self.admin)
         self.assertFalse(promo['promoted'])
-        self.assertTrue(promo.get('registration_blocked'))
+        self.assertTrue(promo.get('promotion_pending'))
         self.student.refresh_from_db()
         self.assertEqual(self.student.current_semester, 1)
 
-        # Pay fee → promotion succeeds and semester bumps
-        Challan.objects.filter(student=self.student, semester=self.semester).update(status='paid')
+        # Pay fee → pending promotion completes automatically (no second admin click)
+        Challan.objects.filter(student=self.student, semester=self.semester).update(
+            status='paid', curriculum_semester=2,
+        )
         if not Challan.objects.filter(student=self.student, semester=self.semester, status='paid').exists():
             Challan.objects.create(
                 challan_number='CH-INT-PROMO', student=self.student, semester=self.semester,
+                curriculum_semester=2,
                 due_date=timezone.now().date(), total_amount=Decimal('50000'),
                 status='paid', generated_by=self.admin,
             )
-        promo2 = promote_student_after_published_result(self.student, self.semester, self.admin)
+        from enrollments.promotion import try_complete_pending_promotion
+        promo2 = try_complete_pending_promotion(self.student, self.semester, 2, self.admin)
         self.assertTrue(promo2.get('promoted'), promo2)
         self.student.refresh_from_db()
         self.assertEqual(self.student.current_semester, 2)
         result.refresh_from_db()
         self.assertTrue(result.promotion_applied)
+        self.assertFalse(result.promotion_pending)
 
 
 class DegreeAuditIntegrationTests(TestDataMixin, TestCase):

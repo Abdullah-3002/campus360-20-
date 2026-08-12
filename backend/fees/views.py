@@ -107,7 +107,9 @@ def generate_semester_challans(request):
     skipped = 0
     for student in Student.objects.filter(status='active').select_related('program'):
         sn = sem_num or student.current_semester
-        if Challan.objects.filter(student=student, semester=semester).exists():
+        if Challan.objects.filter(
+            student=student, semester=semester, curriculum_semester=sn,
+        ).exists():
             skipped += 1
             continue
         fee_structure = FeeStructure.objects.filter(
@@ -118,6 +120,7 @@ def generate_semester_challans(request):
             challan_number=f"CH-{timezone.now().year}-{str(uuid.uuid4().int)[:6]}",
             student=student,
             semester=semester,
+            curriculum_semester=sn,
             due_date=timezone.now().date() + timedelta(days=30),
             total_amount=amount,
             generated_by=request.user,
@@ -164,6 +167,31 @@ def download_my_challan(request, challan_id):
     return response
 
 
+def _fee_challan_for_student(student, academic_semester=None, semester_id=None):
+    """Challan finance should collect — pending promotion target or current curriculum sem."""
+    from examinations.models import Result
+    from academics.session_utils import get_active_session
+
+    academic_semester = academic_semester or get_active_session()
+    fee_curriculum = student.current_semester
+    if academic_semester:
+        pending = Result.objects.filter(
+            student=student,
+            semester=academic_semester,
+            promotion_pending=True,
+        ).first()
+        if pending and pending.pending_promotion_semester:
+            fee_curriculum = pending.pending_promotion_semester
+
+    challan_qs = Challan.objects.filter(
+        student=student,
+        curriculum_semester=fee_curriculum,
+    )
+    if semester_id:
+        challan_qs = challan_qs.filter(semester__semester_id=semester_id)
+    return challan_qs.order_by('-created_at').first(), fee_curriculum
+
+
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def finance_dashboard(request):
@@ -172,7 +200,11 @@ def finance_dashboard(request):
         return Response({'error': 'Finance officer access only.'}, status=status.HTTP_403_FORBIDDEN)
 
     from admissions.models import AdmissionApplication
+    from examinations.models import Result
+    from academics.session_utils import get_active_session
+    from django.db.models import Q
 
+    academic_semester = get_active_session()
     semester_id = request.query_params.get('semester')
     dept_id = request.query_params.get('department')
     program_id = request.query_params.get('program')
@@ -208,7 +240,13 @@ def finance_dashboard(request):
         students = students.filter(program__department__department_id=dept_id)
     if sem_num:
         try:
-            students = students.filter(current_semester=int(sem_num))
+            sn = int(sem_num)
+            pending_ids = Result.objects.filter(
+                semester=academic_semester,
+                promotion_pending=True,
+                pending_promotion_semester=sn,
+            ).values_list('student_id', flat=True)
+            students = students.filter(Q(current_semester=sn) | Q(student_id__in=pending_ids))
         except (TypeError, ValueError):
             pass
 
@@ -216,10 +254,9 @@ def finance_dashboard(request):
     paid_count = 0
     unpaid_count = 0
     for student in students.order_by('registration_number'):
-        challan_qs = Challan.objects.filter(student=student)
-        if semester_id:
-            challan_qs = challan_qs.filter(semester__semester_id=semester_id)
-        challan = challan_qs.order_by('-created_at').first()
+        challan, fee_curriculum = _fee_challan_for_student(
+            student, academic_semester, semester_id,
+        )
         fee_status = challan.status if challan else 'no_challan'
         if fee_status == 'paid':
             paid_count += 1
@@ -234,8 +271,16 @@ def finance_dashboard(request):
             'current_semester': student.current_semester,
             'challan_id': challan.challan_id if challan else None,
             'challan_number': challan.challan_number if challan else '',
+            'curriculum_semester': fee_curriculum,
             'fee_status': fee_status,
             'total_amount': str(challan.total_amount) if challan else '',
+            'promotion_pending': bool(
+                Result.objects.filter(
+                    student=student,
+                    semester=academic_semester,
+                    promotion_pending=True,
+                ).exists()
+            ),
         })
 
     return Response({
@@ -300,30 +345,6 @@ def mark_admission_challan_paid(request, application_id):
     return Response({'message': 'Admission marked not paid.'})
 
 
-def _revoke_semester_registrations(student, semester):
-    """Drop active registrations when a semester challan is reversed to unpaid."""
-    from enrollments.models import CourseRegistration, Enrollment
-
-    enrollment = Enrollment.objects.filter(student=student, semester=semester).first()
-    if not enrollment:
-        return
-
-    regs = CourseRegistration.objects.filter(
-        enrollment=enrollment, status='registered',
-    ).select_related('offering')
-
-    for reg in regs:
-        if reg.offering_id:
-            offering = reg.offering
-            offering.enrolled_count = max(0, offering.enrolled_count - 1)
-            offering.save(update_fields=['enrolled_count'])
-        reg.delete()
-
-    enrollment.total_credit_hours_registered = 0
-    enrollment.status = 'withdrawn'
-    enrollment.save(update_fields=['total_credit_hours_registered', 'status'])
-
-
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def mark_student_challan_paid(request, challan_id):
@@ -340,16 +361,29 @@ def mark_student_challan_paid(request, challan_id):
     enrollment_result = None
 
     if paid:
-        from enrollments.promotion import enroll_student_for_semester
+        from enrollments.promotion import enroll_student_for_semester, try_complete_pending_promotion
         from notifications.system_notify import notify_user
         try:
             with transaction.atomic():
-                enrollment_result = enroll_student_for_semester(
-                    challan.student, challan.semester, performed_by=request.user,
-                )
                 challan.amount_paid = challan.total_amount
                 challan.status = 'paid'
                 challan.save(update_fields=['amount_paid', 'status'])
+                promo = try_complete_pending_promotion(
+                    challan.student,
+                    challan.semester,
+                    challan.curriculum_semester,
+                    performed_by=request.user,
+                )
+                if promo is not None:
+                    enrollment_result = promo
+                    challan.student.refresh_from_db()
+                else:
+                    enrollment_result = enroll_student_for_semester(
+                        challan.student,
+                        challan.semester,
+                        performed_by=request.user,
+                        curriculum_semester=challan.curriculum_semester,
+                    )
         except Exception as exc:
             return Response(
                 {'error': f'Payment recorded failed: enrollment error — {exc}'},
@@ -357,7 +391,19 @@ def mark_student_challan_paid(request, challan_id):
             )
 
         courses = enrollment_result.get('enrolled_courses') or []
-        if courses:
+        if enrollment_result.get('promoted'):
+            notify_user(
+                challan.student.user,
+                'Academic',
+                'Semester promotion complete',
+                (
+                    f'Semester {challan.curriculum_semester} fee received. '
+                    f'You are now in curriculum semester {challan.student.current_semester}. '
+                    f'Registered courses: {", ".join(courses) if courses else "see My Enrollments"}.'
+                ),
+                priority='high',
+            )
+        elif courses:
             notify_user(
                 challan.student.user,
                 'Registration',
@@ -377,7 +423,10 @@ def mark_student_challan_paid(request, challan_id):
         challan.amount_paid = 0
         challan.status = 'pending'
         challan.save(update_fields=['amount_paid', 'status'])
-        _revoke_semester_registrations(challan.student, challan.semester)
+        from enrollments.promotion import revoke_unpaid_curriculum_registrations
+        revoke_unpaid_curriculum_registrations(
+            challan.student, challan.semester, challan.curriculum_semester,
+        )
         from notifications.system_notify import notify_user
         notify_user(
             challan.student.user,

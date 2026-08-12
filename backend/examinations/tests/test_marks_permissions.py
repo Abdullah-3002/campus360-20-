@@ -1,4 +1,6 @@
 """Examination marks permission tests."""
+from decimal import Decimal
+
 from django.test import TestCase
 from django.utils import timezone
 
@@ -154,3 +156,106 @@ class MarksPermissionAPITests(Campus360APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]['exam_id'], self.enter_exam.exam_id)
+
+
+class MidFinalDefaultTotalsTests(TestCase):
+    def test_compute_weighted_points_for_mid_and_final_totals(self):
+        from examinations.assessment_setup import compute_weighted_mark_points
+
+        mid_pts, mid_max = compute_weighted_mark_points(15, 30, 30)
+        self.assertEqual(mid_pts, Decimal('15.00'))
+        self.assertEqual(mid_max, Decimal('30.00'))
+
+        final_pts, final_max = compute_weighted_mark_points(32, 40, 40)
+        self.assertEqual(final_pts, Decimal('32.00'))
+        self.assertEqual(final_max, Decimal('40.00'))
+
+    def test_ensure_offering_assessments_uses_30_and_40_totals(self):
+        from examinations.assessment_setup import (
+            ensure_offering_assessments,
+            FIXED_MID_TOTAL_MARKS,
+            FIXED_FINAL_TOTAL_MARKS,
+        )
+
+        dept = Department.objects.create(department_code='EE', department_name='EE')
+        program = DegreeProgram.objects.create(
+            department=dept, program_name='BS EE', program_code='BSEE',
+            degree_level='BS', duration_years=4, total_semesters=8, total_credit_hours=130,
+        )
+        semester = Semester.objects.create(
+            semester_name='Spring 2026', academic_year=2026, semester_type='spring',
+            start_date=timezone.now().date(), end_date=timezone.now().date() + timezone.timedelta(days=120),
+        )
+        course = Course.objects.create(
+            department=dept, course_code='EE101', course_name='Circuits', credit_hours=3, course_type='core',
+        )
+        teacher_user = make_user('midfinal@test.edu', 'midfinal', 'teacher')
+        designation = Designation.objects.create(designation_title='Professor')
+        faculty = Faculty.objects.create(
+            user=teacher_user, department=dept, program=program, designation=designation,
+            employee_code='FAC-MF', qualification='PhD', joining_date=timezone.now().date(),
+            employment_type='permanent',
+        )
+        offering = CourseOffering.objects.create(course=course, semester=semester, faculty=faculty)
+        ExamType.objects.create(type_name='Mid Term', weightage_percentage=30, marks_period='mid_term')
+        ExamType.objects.create(type_name='Final Term', weightage_percentage=40, marks_period='final')
+
+        ensure_offering_assessments(offering)
+
+        mid = Examination.objects.get(offering=offering, assessment_category='mid_term')
+        final = Examination.objects.get(offering=offering, assessment_category='final')
+        self.assertEqual(mid.total_marks, FIXED_MID_TOTAL_MARKS)
+        self.assertEqual(final.total_marks, FIXED_FINAL_TOTAL_MARKS)
+        self.assertEqual(mid.total_marks, Decimal('30'))
+        self.assertEqual(final.total_marks, Decimal('40'))
+
+    def test_sync_rescales_marks_when_total_changes(self):
+        from examinations.assessment_setup import sync_mid_final_exam_defaults
+
+        dept = Department.objects.create(department_code='MA', department_name='Math')
+        program = DegreeProgram.objects.create(
+            department=dept, program_name='BS Math', program_code='BSM',
+            degree_level='BS', duration_years=4, total_semesters=8, total_credit_hours=130,
+        )
+        semester = Semester.objects.create(
+            semester_name='Fall 2026', academic_year=2026, semester_type='fall',
+            start_date=timezone.now().date(), end_date=timezone.now().date() + timezone.timedelta(days=120),
+        )
+        course = Course.objects.create(
+            department=dept, course_code='MA101', course_name='Calculus', credit_hours=3, course_type='core',
+        )
+        teacher_user = make_user('sync@test.edu', 'sync', 'teacher')
+        designation = Designation.objects.create(designation_title='Lecturer')
+        faculty = Faculty.objects.create(
+            user=teacher_user, department=dept, program=program, designation=designation,
+            employee_code='FAC-SYNC', qualification='MS', joining_date=timezone.now().date(),
+            employment_type='permanent',
+        )
+        offering = CourseOffering.objects.create(course=course, semester=semester, faculty=faculty)
+        mid_type = ExamType.objects.create(type_name='Mid', weightage_percentage=30, marks_period='mid_term')
+        exam = Examination.objects.create(
+            course=course, semester=semester, offering=offering, exam_type=mid_type,
+            exam_name='Mid Term', assessment_category='mid_term', weight_percentage=30,
+            total_marks=Decimal('100'), passing_marks=Decimal('50'),
+        )
+        student_user = make_user('syncstu@test.edu', 'syncstu', 'student')
+        student = Student.objects.create(
+            user=student_user, program=program, registration_number='REG-SYNC',
+            batch_year=2026, current_semester=1, admission_date=timezone.now().date(),
+        )
+        enrollment = Enrollment.objects.create(student=student, semester=semester)
+        registration = CourseRegistration.objects.create(
+            enrollment=enrollment, course=course, offering=offering,
+            student=student, status='registered',
+        )
+        mark = Marks.objects.create(
+            exam=exam, student=student, registration=registration,
+            obtained_marks=Decimal('75'), entered_by=faculty,
+        )
+
+        sync_mid_final_exam_defaults(offering)
+
+        exam.refresh_from_db()
+        mark.refresh_from_db()
+        self.assertEqual(exam.total_marks, Decimal('30'))
+        self.assertEqual(mark.obtained_marks, Decimal('22.50'))

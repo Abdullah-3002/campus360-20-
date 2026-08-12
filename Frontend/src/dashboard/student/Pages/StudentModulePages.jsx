@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../../context/AuthContext';
-import { myEnrollments, getMyFailedCourses, submitRepeatRequests } from '../../../services/enrollmentsService';
+import { myEnrollments, getMyFailedCourses, submitRepeatRequests, flattenActiveEnrollments } from '../../../services/enrollmentsService';
 import { myFinalGrades, myResults, myAssessmentMarks } from '../../../services/examinationsService';
 import { myAttendanceSummary, submitLeave, myLeaves, deleteLeave } from '../../../services/attendanceService';
 import { myChallans, downloadMyChallan } from '../../../services/feesService';
@@ -8,7 +8,7 @@ import { getMyStudentProfile, updateMyStudentProfile } from '../../../services/s
 import { myComplaints, submitComplaint, listCategories, deleteComplaint, getComplaint, submitFeedback, getComplaintThread } from '../../../services/complaintsService';
 import { listNotifications, markNotificationRead, markAllNotificationsRead, listAnnouncements } from '../../../services/notificationsService';
 import { normalizeList } from '../../../services/api';
-import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass } from '../../shared/helpers';
+import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass, formatCurriculumSemester } from '../../shared/helpers';
 import ModalPortal from '../../shared/ModalPortal';
 import { PlusIcon, BookIcon, FileIcon, BellIcon, XIcon, TrashIcon } from '../../Icons';
 
@@ -24,16 +24,15 @@ export const MyEnrollmentsPage = () => {
     const load = () => {
         if (!token) return;
         myEnrollments(token).then(d => {
-            const enrollments = Array.isArray(d) ? normalizeList(d) : normalizeList(d.enrollments || []);
-            const flat = enrollments.flatMap(e =>
-                (e.course_registrations || []).map(r => ({
-                    ...r,
-                    semester_name: e.semester_name,
-                }))
-            );
-            setItems(flat);
+            setItems(flattenActiveEnrollments(d));
         }).catch(console.error).finally(() => setLoading(false));
-        getMyFailedCourses(token).then(setFailedData).catch(() => {});
+        getMyFailedCourses(token).then(setFailedData).catch((err) => {
+            setFailedData({
+                failed_courses: [],
+                pending_requests: [],
+                fee_error: err.response?.data?.error || err.response?.data?.fee_error || null,
+            });
+        });
     };
 
     useEffect(() => { load(); }, [token]);
@@ -65,40 +64,58 @@ export const MyEnrollmentsPage = () => {
             {Toast}
             <PageHeader breadcrumb="DASHBOARD > ENROLLMENTS" title="My Enrollments" />
             <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
-                Next-semester courses appear here automatically. Repeat courses only appear after admin approves your request.
+                Your active courses for the current semester. Regular curriculum courses and approved repeat courses both appear below (check the Type column).
             </p>
 
-            {(failedData.failed_courses?.length > 0 || failedData.pending_requests?.length > 0) && (
-                <div className="form-card" style={{ marginBottom: 16 }}>
-                    <h3 className="section-title">Repeat Failed Courses</h3>
-                    <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
-                        Only failed courses from last semester. Enrolled: {failedData.enrolled_credit_hours ?? 0} / {failedData.max_semester_credit_hours ?? 21} CH.
-                        Requests that would exceed the cap cannot be submitted.
-                    </p>
-                    {failedData.failed_courses?.map(c => (
-                        <label key={c.course_id} style={{ display: 'block', marginBottom: 8, opacity: c.can_request === false ? 0.6 : 1 }}>
-                            <input type="checkbox" checked={selectedRepeats.includes(c.course_id)}
-                                disabled={c.can_request === false}
-                                onChange={() => c.can_request !== false && toggleRepeat(c.course_id)} />{' '}
-                            {c.course_code} — {c.course_name} ({c.credit_hours} CH)
-                            {c.can_request === false && (
-                                <span style={{ color: '#ef4444', display: 'block', fontSize: '0.85rem', marginLeft: 24 }}>
-                                    {c.block_reason}
-                                </span>
-                            )}
-                        </label>
-                    ))}
-                    {failedData.pending_requests?.length > 0 && (
-                        <p style={{ marginTop: 8 }}>Pending: {failedData.pending_requests.map(r => `${r.course_code} (${r.status})`).join(', ')}</p>
-                    )}
-                    {failedData.failed_courses?.length > 0 && (
-                        <button type="button" className="btn-save" disabled={submitting || !selectedRepeats.length}
-                            onClick={handleRepeatSubmit} style={{ marginTop: 12 }}>
-                            {submitting ? 'Submitting...' : 'Request Repeat'}
-                        </button>
-                    )}
+            {failedData.fee_error && (
+                <div className="form-card" style={{ marginBottom: 16, borderLeft: '4px solid #f59e0b' }}>
+                    <p style={{ margin: 0, color: 'var(--text-secondary)' }}>{failedData.fee_error}</p>
                 </div>
             )}
+
+            <div className="form-card" style={{ marginBottom: 16 }}>
+                <h3 className="section-title">Failed Courses — Request Repeat</h3>
+                <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
+                    Courses you failed in any term appear here. Select courses and submit a repeat request for admin approval.
+                    Enrolled: {failedData.enrolled_credit_hours ?? 0} / {failedData.max_semester_credit_hours ?? 21} CH.
+                </p>
+                {failedData.failed_courses?.length === 0 && !failedData.pending_requests?.length && !failedData.rejected_requests?.length ? (
+                    <p style={{ margin: 0, color: 'var(--text-secondary)' }}>No failed courses eligible for repeat right now.</p>
+                ) : (
+                    <>
+                        {failedData.rejected_requests?.length > 0 && (
+                            <p style={{ marginBottom: 12, color: '#ef4444' }}>
+                                Rejected (you may submit again): {failedData.rejected_requests.map(r => `${r.course_code}${r.admin_remarks ? ` — ${r.admin_remarks}` : ''}`).join(', ')}
+                            </p>
+                        )}
+                        {failedData.failed_courses?.map(c => (
+                            <label key={c.course_id} style={{ display: 'block', marginBottom: 8, opacity: c.can_request === false ? 0.6 : 1 }}>
+                                <input type="checkbox" checked={selectedRepeats.includes(c.course_id)}
+                                    disabled={c.can_request === false}
+                                    onChange={() => c.can_request !== false && toggleRepeat(c.course_id)} />{' '}
+                                {c.course_code} — {c.course_name} ({c.credit_hours} CH)
+                                {c.failed_semester && (
+                                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}> — failed in {c.failed_semester}</span>
+                                )}
+                                {c.can_request === false && c.block_reason && (
+                                    <span style={{ color: '#ef4444', display: 'block', fontSize: '0.85rem', marginLeft: 24 }}>
+                                        {c.block_reason}
+                                    </span>
+                                )}
+                            </label>
+                        ))}
+                        {failedData.pending_requests?.length > 0 && (
+                            <p style={{ marginTop: 8 }}>Pending: {failedData.pending_requests.map(r => `${r.course_code} (${r.status})`).join(', ')}</p>
+                        )}
+                        {(failedData.failed_courses?.length > 0 || failedData.rejected_requests?.length > 0) && (
+                            <button type="button" className="btn-save" disabled={submitting || !selectedRepeats.length || !!failedData.fee_error}
+                                onClick={handleRepeatSubmit} style={{ marginTop: 12 }}>
+                                {submitting ? 'Submitting...' : 'Request Repeat'}
+                            </button>
+                        )}
+                    </>
+                )}
+            </div>
             <div className="form-card">
                 <div className="table-toolbar"><div className="table-search search-bar" style={{ maxWidth: 360 }}><input className="search-input" placeholder="Search..." value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} /></div></div>
                 <div className="data-table-wrapper">
@@ -106,7 +123,7 @@ export const MyEnrollmentsPage = () => {
                         <thead><tr><th>Sr#</th><th>Course</th><th>Title</th><th>Type</th><th>Teacher</th><th>Semester</th><th>Status</th></tr></thead>
                         <tbody>
                             {paginated.length === 0 ? <EmptyRow colSpan={7} icon={<BookIcon size={20} />} title="No enrollments" /> : paginated.map((item, i) => (
-                                <tr key={item.registration_id || i}><td>{(page-1)*pageSize+i+1}</td><td>{item.course_code || '—'}</td><td>{item.course_name || '—'}</td><td>{item.registration_type_display || item.registration_type || 'Regular'}</td><td>{item.faculty_name || '—'}</td><td>{item.curriculum_semester != null ? `Semester ${item.curriculum_semester}` : '—'}</td><td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || 'ENROLLED'}</span></td></tr>
+                                <tr key={item.registration_id || i}><td>{(page-1)*pageSize+i+1}</td><td>{item.course_code || '—'}</td><td>{item.course_name || '—'}</td><td>{item.registration_type_display || item.registration_type || 'Regular'}</td><td>{item.faculty_name || '—'}</td><td>{formatCurriculumSemester(item)}</td><td><span className={getStatusBadgeClass('registered')}>ENROLLED</span></td></tr>
                             ))}
                         </tbody>
                     </table>
@@ -137,9 +154,9 @@ export const MyGradesPage = () => {
             setGrades(normalizeList(g));
             setAssessmentMarks(normalizeList(m));
             setResults(normalizeList(r));
-            const flat = normalizeList(e).flatMap(en => (en.course_registrations || []).map(reg => ({ ...reg, semester_name: en.semester_name })));
+            const flat = flattenActiveEnrollments(e);
             setEnrollments(flat);
-            if (flat.length > 0) setSelectedCourse(String(flat[0].course ?? flat[0].course_code ?? ''));
+            if (flat.length > 0) setSelectedCourse(String(flat[0].course_code ?? ''));
         }).catch(console.error).finally(() => setLoading(false));
     }, [token]);
     const filterByCourse = (item) => {
@@ -151,6 +168,17 @@ export const MyGradesPage = () => {
     const filteredAssessments = assessmentMarks.filter(filterByCourse);
     const data = tab === 'grades' ? filteredGrades : tab === 'assessments' ? filteredAssessments : results;
     const { search, setSearch, page, setPage, paginated, filtered, totalPages, pageSize } = useTableFilter(data, ['course_code', 'exam_name']);
+
+    const fmtScore = (n) => (n != null && n !== '' ? Number(n).toFixed(2) : '—');
+    const assessmentTotals = filteredAssessments.reduce(
+        (acc, item) => {
+            if (item.is_absent) return acc;
+            acc.points += Number(item.weighted_points) || 0;
+            acc.max += Number(item.max_weighted_points) || 0;
+            return acc;
+        },
+        { points: 0, max: 0 },
+    );
     if (loading) return <LoadingSpinner />;
     return (
         <div className="page-container fade-in">
@@ -176,21 +204,22 @@ export const MyGradesPage = () => {
                     <table className="data-table">
                         <thead><tr>
                             {tab === 'assessments' ? (
-                                <><th>Sr#</th><th>Course</th><th>Assessment</th><th>Marks</th><th>Status</th></>
+                                <><th>Sr#</th><th>Course</th><th>Assessment</th><th>Marks</th><th>Points</th><th>Status</th></>
                             ) : tab === 'grades' ? (
-                                <><th>Sr#</th><th>Course</th><th>Grade</th><th>Marks</th><th>%</th></>
+                                <><th>Sr#</th><th>Course</th><th>Grade</th><th>Points</th><th>%</th></>
                             ) : (
-                                <><th>Sr#</th><th>Semester</th><th>CGPA</th><th>Status</th></>
+                                <><th>Sr#</th><th>Semester</th><th>SGPA</th><th>Status</th></>
                             )}
                         </tr></thead>
                         <tbody>
-                            {paginated.length === 0 ? <EmptyRow colSpan={tab === 'assessments' ? 5 : tab === 'grades' ? 5 : 4} icon={<FileIcon />} title="No records" /> : paginated.map((item, i) => (
+                            {paginated.length === 0 ? <EmptyRow colSpan={tab === 'assessments' ? 6 : tab === 'grades' ? 5 : 4} icon={<FileIcon />} title="No records" /> : paginated.map((item, i) => (
                                 tab === 'assessments' ? (
                                     <tr key={item.marks_id || i}>
                                         <td>{(page-1)*pageSize+i+1}</td>
                                         <td>{item.course_code || '—'}</td>
                                         <td>{item.exam_name || '—'}</td>
-                                        <td>{item.is_absent ? 'Absent' : (item.obtained_marks != null ? `${item.obtained_marks} / ${item.exam_total_marks ?? '—'}` : '—')}</td>
+                                        <td>{item.is_absent ? 'Absent' : (item.obtained_marks != null ? `${fmtScore(item.obtained_marks)} / ${fmtScore(item.exam_total_marks)}` : '—')}</td>
+                                        <td>{item.is_absent ? '—' : (item.weighted_points != null ? `${fmtScore(item.weighted_points)} / ${fmtScore(item.max_weighted_points)}` : '—')}</td>
                                         <td>{item.is_absent ? 'ABSENT' : 'RECORDED'}</td>
                                     </tr>
                                 ) : tab === 'grades' ? (
@@ -198,14 +227,36 @@ export const MyGradesPage = () => {
                                         <td>{(page-1)*pageSize+i+1}</td>
                                         <td>{item.course_code || '—'}</td>
                                         <td>{item.grade_letter || '—'}</td>
-                                        <td>{item.total_obtained_marks != null ? `${Number(item.total_obtained_marks).toFixed(1)} / ${Number(item.total_marks).toFixed(1)}` : '—'}</td>
+                                        <td>{item.weighted_points != null ? `${fmtScore(item.weighted_points)} / ${fmtScore(item.max_weighted_points ?? 100)}` : (item.total_obtained_marks != null ? `${fmtScore(item.total_obtained_marks)} / ${fmtScore(item.total_marks)}` : '—')}</td>
                                         <td>{item.percentage != null ? `${Number(item.percentage).toFixed(1)}%` : '—'}</td>
                                     </tr>
                                 ) : (
-                                    <tr key={i}><td>{(page-1)*pageSize+i+1}</td><td>{item.semester_name || '—'}</td><td>{item.cgpa || '—'}</td><td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || '—'}</span></td></tr>
+                                    <tr key={i}><td>{(page-1)*pageSize+i+1}</td><td>{formatCurriculumSemester(item)}</td><td>{item.sgpa != null ? Number(item.sgpa).toFixed(2) : '—'}</td><td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || '—'}</span></td></tr>
                                 )
                             ))}
                         </tbody>
+                        {tab === 'results' && filtered.length > 0 && (
+                            <tfoot>
+                                <tr style={{ fontWeight: 600, background: 'var(--surface-alt, #f4f6f9)' }}>
+                                    <td colSpan={2} style={{ textAlign: 'right' }}>Cumulative CGPA (best attempt per course)</td>
+                                    <td>{(() => {
+                                        const latest = [...results].sort((a, b) => (b.result_id || 0) - (a.result_id || 0))[0];
+                                        return latest?.cgpa != null ? Number(latest.cgpa).toFixed(2) : '—';
+                                    })()}</td>
+                                    <td>—</td>
+                                </tr>
+                            </tfoot>
+                        )}
+                        {tab === 'assessments' && filteredAssessments.length > 0 && (
+                            <tfoot>
+                                <tr style={{ fontWeight: 600, background: 'var(--surface-alt, #f4f6f9)' }}>
+                                    <td colSpan={3} style={{ textAlign: 'right' }}>Total points (weightage)</td>
+                                    <td>—</td>
+                                    <td>{fmtScore(assessmentTotals.points)} / {fmtScore(assessmentTotals.max || 100)}</td>
+                                    <td>{assessmentTotals.max >= 100 ? '100%' : 'PARTIAL'}</td>
+                                </tr>
+                            </tfoot>
+                        )}
                     </table>
                 </div>
                 {filtered.length > 0 && <TablePagination page={page} totalPages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} />}
@@ -222,16 +273,14 @@ export const MyAttendancePage = () => {
     const [loading, setLoading] = useState(true);
 
     const buildCourseOptions = (enrollmentData) => {
-        const regs = normalizeList(enrollmentData).flatMap(e =>
-            (e.course_registrations || [])
-                .filter(r => r.status === 'registered' && r.offering)
-                .map(r => ({
-                    offering_id: r.offering,
-                    course_code: r.course_code,
-                    course_name: r.course_name,
-                    semester_name: e.semester_name,
-                }))
-        );
+        const regs = flattenActiveEnrollments(enrollmentData)
+            .filter(r => r.offering)
+            .map(r => ({
+                offering_id: r.offering,
+                course_code: r.course_code,
+                course_name: r.course_name,
+                semester_name: r.semester_name,
+            }));
         const seen = new Set();
         return regs.filter(r => {
             if (seen.has(r.offering_id)) return false;
@@ -345,7 +394,7 @@ export const MyFeesPage = () => {
                             {paginated.length === 0 ? <EmptyRow colSpan={6} icon={<FileIcon />} title="No challans" /> : paginated.map((item, i) => (
                                 <tr key={item.challan_id || i}>
                                     <td>{(page-1)*pageSize+i+1}</td>
-                                    <td>{item.semester_name || 'Semester Fee'}</td>
+                                    <td>{formatCurriculumSemester(item)}</td>
                                     <td>{item.total_amount ?? item.amount ?? '—'}</td>
                                     <td>{formatDate(item.due_date)}</td>
                                     <td><span className={getStatusBadgeClass(item.status)}>{item.status?.toUpperCase() || 'PENDING'}</span></td>
@@ -780,18 +829,15 @@ export const MyLeavesPage = () => {
     const todayStr = new Date().toISOString().split('T')[0];
 
     const loadCourses = () => myEnrollments(token).then((d) => {
-        const enrollments = normalizeList(d);
-        const regs = enrollments.flatMap(e =>
-            (e.course_registrations || [])
-                .filter(r => r.status === 'registered' && r.offering)
-                .map(r => ({
-                    offering_id: r.offering,
-                    course_code: r.course_code,
-                    course_name: r.course_name,
-                    faculty_name: r.faculty_name,
-                    semester_name: e.semester_name,
-                }))
-        );
+        const regs = flattenActiveEnrollments(d)
+            .filter(r => r.offering)
+            .map(r => ({
+                offering_id: r.offering,
+                course_code: r.course_code,
+                course_name: r.course_name,
+                faculty_name: r.faculty_name,
+                semester_name: r.semester_name,
+            }));
         const seen = new Set();
         const unique = regs.filter(r => {
             if (seen.has(r.offering_id)) return false;

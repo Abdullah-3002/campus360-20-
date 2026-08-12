@@ -30,7 +30,7 @@ const AcademicProgressPage = () => {
         try {
             const [sem, rep] = await Promise.all([
                 getSemesterProgress(token, curriculumSem),
-                getRepeatProgress(token),
+                getRepeatProgress(token, curriculumSem),
             ]);
             setSemesterProgress(sem);
             setRepeatProgress(rep);
@@ -60,10 +60,29 @@ const AcademicProgressPage = () => {
                 const promoted = res.promoted?.length || 0;
                 const blocked = res.registration_blocked?.length || 0;
                 const graduated = res.graduated?.length || 0;
-                showToast(
-                    `Batch promoted — ${promoted} promoted, ${graduated} graduated, ${blocked} fee-blocked registration`,
-                    'success',
-                );
+                const heldBack = res.held_back?.length || 0;
+                const pending = res.promotion_pending?.length || 0;
+                const targetSem = curriculumSem + 1;
+                if (pending > 0 && promoted === 0 && graduated === 0) {
+                    showToast(
+                        `Promotion initiated — ${pending} student(s) pending Semester ${targetSem} fee. `
+                        + 'Courses will enroll automatically when finance marks fees paid.',
+                        'success',
+                    );
+                } else if (promoted === 0 && graduated === 0 && blocked > 0) {
+                    showToast(
+                        `No students promoted — ${blocked} blocked by unpaid Semester ${targetSem} fee`,
+                        'error',
+                    );
+                } else if (promoted === 0 && graduated === 0 && heldBack > 0) {
+                    const reason = res.held_back[0]?.reason || 'See held-back list';
+                    showToast(`No students promoted — ${heldBack} held back (${reason})`, 'error');
+                } else {
+                    showToast(
+                        `Batch promoted — ${promoted} promoted, ${graduated} graduated, ${pending} pending fee`,
+                        promoted > 0 || graduated > 0 ? 'success' : 'error',
+                    );
+                }
                 load();
             } else {
                 alert(res.error || 'Promotion failed');
@@ -99,11 +118,6 @@ const AcademicProgressPage = () => {
                         <option key={n} value={n}>Semester {n}</option>
                     ))}
                 </select>
-                {sp.academic_semester?.semester_name && (
-                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
-                        Academic term: {sp.academic_semester.semester_name}
-                    </span>
-                )}
             </div>
 
             {/* Section A — Semester Progress */}
@@ -202,7 +216,7 @@ const AcademicProgressPage = () => {
                     <FileIcon size={20} /> Section B — Repeat Course Progress
                 </h3>
                 <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem', marginBottom: 16 }}>
-                    Repeat/improvement courses monitored separately. These never block semester promotion.
+                    Active repeat/improvement courses for Semester {curriculumSem} students only (completed repeats are hidden). These never block semester promotion.
                 </p>
                 <div className="data-table-wrapper">
                     <table className="data-table">

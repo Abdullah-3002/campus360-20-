@@ -15,8 +15,16 @@ from notifications.models import Notification, NotificationType
 from .models import Enrollment, CourseRegistration, RepeatCourseRequest
 from .serializers import EnrollmentSerializer, CourseRegistrationSerializer, RepeatCourseRequestSerializer
 from .promotion import (
-    _failed_course_ids, _semester_fee_paid, enroll_student_for_semester,
+    _semester_fee_paid, enroll_student_for_semester,
     get_student_semester_credit_summary, _registered_credit_hours,
+)
+from .repeat_utils import (
+    reconcile_repeat_registrations,
+    visible_registrations_for_student,
+    eligible_failed_courses_for_repeat,
+    failed_course_ids_for_repeat_request,
+    enroll_approved_repeat_request,
+    ensure_curriculum_enrolled_if_paid,
 )
 from academics.policy_utils import get_academic_policy
 
@@ -30,15 +38,23 @@ def my_enrollments(request):
         student = Student.objects.get(user=request.user)
     except Student.DoesNotExist:
         return Response({'error': 'No student record found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    reconcile_repeat_registrations(student)
+    current_semester = Semester.objects.filter(is_current=True).first()
+    ensure_curriculum_enrolled_if_paid(student, current_semester)
+    visible_regs = visible_registrations_for_student(student, current_semester)
+    visible_ids = [r.registration_id for r in visible_regs]
+    reg_qs = CourseRegistration.objects.filter(
+        registration_id__in=visible_ids,
+    ).select_related(
+        'course', 'student', 'student__program', 'offering', 'offering__faculty__user',
+        'enrollment__semester',
+    )
     enrollments = Enrollment.objects.select_related('semester').prefetch_related(
-        Prefetch(
-            'course_registrations',
-            queryset=CourseRegistration.objects.select_related(
-                'course', 'student', 'student__program', 'offering', 'offering__faculty__user',
-                'enrollment__semester',
-            ),
-        ),
+        Prefetch('course_registrations', queryset=reg_qs),
     ).filter(student=student)
+    if current_semester:
+        enrollments = enrollments.filter(semester=current_semester)
     return Response({
         'enrollments': EnrollmentSerializer(enrollments, many=True).data,
     })
@@ -164,7 +180,7 @@ def _notify_admins_repeat_request(student, courses, semester):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def my_failed_courses(request):
-    """Failed courses from the previous published semester eligible for repeat."""
+    """All failed courses eligible for repeat request in the current academic term."""
     if request.user.user_type != 'student':
         return Response({'error': 'Only students can access this.'}, status=status.HTTP_403_FORBIDDEN)
     try:
@@ -180,26 +196,12 @@ def my_failed_courses(request):
     if not current_semester:
         return Response({'failed_courses': [], 'pending_requests': []})
 
-    if not _semester_fee_paid(student, current_semester):
-        return Response(
-            {'error': 'Semester fee must be paid before requesting repeat courses.'},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-
-    prev_semester = Semester.objects.filter(
-        academic_year__lte=current_semester.academic_year,
-    ).exclude(semester_id=current_semester.semester_id).order_by(
-        '-academic_year', '-start_date',
-    ).first()
-    if not prev_semester:
-        return Response({'failed_courses': [], 'pending_requests': []})
-
-    failed_ids = _failed_course_ids(student, prev_semester)
-    from academics.models import Course
-    failed = Course.objects.filter(course_id__in=failed_ids)
+    reconcile_repeat_registrations(student)
     pending = RepeatCourseRequest.objects.filter(
         student=student, semester=current_semester,
     ).select_related('course')
+    rejected = pending.filter(status='rejected')
+    pending = pending.exclude(status='rejected')
 
     policy = get_academic_policy()
     enrollment = Enrollment.objects.filter(student=student, semester=current_semester).first()
@@ -207,39 +209,19 @@ def my_failed_courses(request):
     pending_repeat_ch = RepeatCourseRequest.objects.filter(
         student=student, semester=current_semester, status__in=['pending', 'approved'],
     ).aggregate(total=Sum('course__credit_hours'))['total'] or 0
-
-    failed_list = []
-    for c in failed:
-        would_total = enrolled_ch + pending_repeat_ch + c.credit_hours
-        can_request = would_total <= policy.max_semester_credit_hours
-        repeat_cap_ok = pending_repeat_ch + c.credit_hours <= policy.max_repeat_credit_hours
-        if not repeat_cap_ok:
-            can_request = False
-        block_reason = ''
-        if not can_request:
-            if not repeat_cap_ok:
-                block_reason = f'Repeat credit limit ({policy.max_repeat_credit_hours} CH) would be exceeded.'
-            else:
-                block_reason = (
-                    f'Semester credit cap ({policy.max_semester_credit_hours} CH) — '
-                    f'you have {enrolled_ch} CH enrolled; this course needs {c.credit_hours} CH free.'
-                )
-        failed_list.append({
-            'course_id': c.course_id,
-            'course_code': c.course_code,
-            'course_name': c.course_name,
-            'credit_hours': c.credit_hours,
-            'can_request': can_request,
-            'block_reason': block_reason,
-        })
+    fee_paid = _semester_fee_paid(student, current_semester)
+    failed_list = eligible_failed_courses_for_repeat(student, current_semester)
 
     return Response({
         'failed_courses': failed_list,
         'pending_requests': RepeatCourseRequestSerializer(pending, many=True).data,
+        'rejected_requests': RepeatCourseRequestSerializer(rejected, many=True).data,
         'max_repeat_credit_hours': policy.max_repeat_credit_hours,
         'enrolled_credit_hours': enrolled_ch,
         'max_semester_credit_hours': policy.max_semester_credit_hours,
         'remaining_credit_hours': max(0, policy.max_semester_credit_hours - enrolled_ch - pending_repeat_ch),
+        'fee_paid': fee_paid,
+        'fee_error': None if fee_paid else 'Semester fee must be paid before requesting repeat courses.',
     })
 
 
@@ -278,20 +260,23 @@ def repeat_course_requests(request):
     if not course_ids:
         return Response({'error': 'course_ids is required.'}, status=status.HTTP_400_BAD_REQUEST)
 
-    prev_semester = Semester.objects.filter(
-        academic_year__lte=current_semester.academic_year,
-    ).exclude(semester_id=current_semester.semester_id).order_by(
-        '-academic_year', '-start_date',
-    ).first()
-    if not prev_semester:
-        return Response({'error': 'No previous semester to repeat from.'}, status=status.HTTP_400_BAD_REQUEST)
-
-    allowed_ids = _failed_course_ids(student, prev_semester)
+    allowed_ids = failed_course_ids_for_repeat_request(student, current_semester)
     from academics.models import Course
-    courses = list(Course.objects.filter(course_id__in=course_ids))
+    requested_ids = list(dict.fromkeys(course_ids))
+    courses = list(Course.objects.filter(course_id__in=requested_ids))
+    if len(courses) != len(requested_ids):
+        found = {c.course_id for c in courses}
+        missing = [cid for cid in requested_ids if cid not in found]
+        return Response(
+            {'error': f'Invalid course_id(s): {missing}'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
     invalid = [c.course_id for c in courses if c.course_id not in allowed_ids]
     if invalid:
-        return Response({'error': 'One or more courses were not failed last semester.'}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {'error': 'One or more courses are not eligible for repeat (not failed or already requested).'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     existing_ch = RepeatCourseRequest.objects.filter(
         student=student, semester=current_semester, status__in=['pending', 'approved'],
@@ -305,14 +290,20 @@ def repeat_course_requests(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    enrollment = Enrollment.objects.filter(student=student, semester=current_semester).first()
-    enrolled_ch = _registered_credit_hours(enrollment)
-    if enrolled_ch + existing_ch + new_ch > policy.max_semester_credit_hours:
+    summary = get_student_semester_credit_summary(student, current_semester)
+    pending_new_ch = sum(
+        c.credit_hours for c in courses
+        if not RepeatCourseRequest.objects.filter(
+            student=student, semester=current_semester, course=c,
+            status__in=['pending', 'approved'],
+        ).exists()
+    )
+    if summary['enrolled_credit_hours'] + pending_new_ch > policy.max_semester_credit_hours:
         return Response(
             {
                 'error': (
                     f'Total semester load would exceed {policy.max_semester_credit_hours} CH '
-                    f'(currently enrolled: {enrolled_ch} CH).'
+                    f'(currently registered: {summary["enrolled_credit_hours"]} CH).'
                 ),
             },
             status=status.HTTP_400_BAD_REQUEST,
@@ -320,14 +311,29 @@ def repeat_course_requests(request):
 
     created = []
     for course in courses:
-        req, was_created = RepeatCourseRequest.objects.get_or_create(
+        existing = RepeatCourseRequest.objects.filter(
+            student=student, semester=current_semester, course=course,
+        ).first()
+        if existing:
+            if existing.status == 'pending':
+                continue
+            if existing.status == 'approved':
+                continue
+            if existing.status == 'rejected':
+                existing.status = 'pending'
+                existing.reviewed_by = None
+                existing.reviewed_at = None
+                existing.admin_remarks = ''
+                existing.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'admin_remarks'])
+                created.append(existing)
+                continue
+        req = RepeatCourseRequest.objects.create(
             student=student,
             semester=current_semester,
             course=course,
-            defaults={'status': 'pending'},
+            status='pending',
         )
-        if was_created:
-            created.append(req)
+        created.append(req)
 
     if created:
         _notify_admins_repeat_request(
@@ -399,10 +405,25 @@ def review_repeat_request(request, request_id):
         defaults={'description': 'Academic updates'},
     )
     if action == 'approve':
-        enroll_student_for_semester(repeat_req.student, repeat_req.semester, request.user)
-        msg = f'Your repeat request for {repeat_req.course.course_code} was approved.'
+        enroll_result = enroll_approved_repeat_request(repeat_req, request.user)
+        if enroll_result.get('error'):
+            repeat_req.status = 'pending'
+            repeat_req.reviewed_by = None
+            repeat_req.reviewed_at = None
+            repeat_req.admin_remarks = ''
+            repeat_req.save()
+            return Response({'error': enroll_result['error']}, status=status.HTTP_400_BAD_REQUEST)
+        msg = f'Your repeat request for {repeat_req.course.course_code} was approved and you are now enrolled.'
     else:
         msg = f'Your repeat request for {repeat_req.course.course_code} was rejected.'
+        from enrollments.models import CourseRegistration
+        CourseRegistration.objects.filter(
+            student=repeat_req.student,
+            course=repeat_req.course,
+            status='registered',
+            registration_type='repeat',
+            enrollment__semester=repeat_req.semester,
+        ).update(status='withdrawn')
     Notification.objects.create(
         notification_type=notif_type,
         recipient=repeat_req.student.user,
@@ -453,7 +474,14 @@ def academic_progress_repeat(request):
         except Semester.DoesNotExist:
             return Response({'error': 'Academic semester not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    return Response(get_repeat_progress(academic_semester))
+    curriculum_sem = request.query_params.get('curriculum_semester')
+    if curriculum_sem is not None:
+        try:
+            curriculum_sem = int(curriculum_sem)
+        except (TypeError, ValueError):
+            return Response({'error': 'Invalid curriculum_semester.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    return Response(get_repeat_progress(academic_semester, curriculum_sem))
 
 
 @api_view(['POST'])

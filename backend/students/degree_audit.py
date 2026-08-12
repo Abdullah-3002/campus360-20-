@@ -142,29 +142,41 @@ def run_degree_audit(student) -> dict:
 
 def build_transcript(student) -> dict:
     """Structured transcript for display or print."""
+    from academics.session_utils import curriculum_semester_for_course, format_curriculum_semester
+
+    def _result_semester_label(result):
+        fg = FinalGrade.objects.filter(
+            student=student, semester=result.semester,
+        ).select_related('course').first()
+        if fg:
+            return format_curriculum_semester(curriculum_semester_for_course(student.program, fg.course))
+        return format_curriculum_semester(student.current_semester)
+
     audit = run_degree_audit(student)
 
     grades = FinalGrade.objects.filter(
         student=student,
     ).select_related(
         'course', 'semester', 'grade', 'registration',
-    ).order_by('semester__academic_year', 'semester__start_date', 'course__course_code')
+    ).order_by('course__course_code')
 
     by_term = {}
     for fg in grades:
-        term_key = fg.semester_id
-        if term_key not in by_term:
+        cur_sem = curriculum_semester_for_course(student.program, fg.course)
+        if cur_sem not in by_term:
             result = Result.objects.filter(
                 student=student, semester=fg.semester, is_published=True,
             ).first()
-            by_term[term_key] = {
-                'semester_id': fg.semester_id,
-                'semester_name': fg.semester.semester_name,
+            by_term[cur_sem] = {
+                'semester_id': cur_sem,
+                'curriculum_semester': cur_sem,
+                'semester_name': format_curriculum_semester(cur_sem),
+                'semester_label': format_curriculum_semester(cur_sem),
                 'sgpa': str(result.sgpa) if result else None,
                 'result_status': result.status if result else None,
                 'courses': [],
             }
-        by_term[term_key]['courses'].append({
+        by_term[cur_sem]['courses'].append({
             'course_code': fg.course.course_code,
             'course_name': fg.course.course_name,
             'credit_hours': fg.course.credit_hours,
@@ -197,16 +209,17 @@ def build_transcript(student) -> dict:
             'total_credit_hours': audit['total_credit_hours'],
             'eligible_for_graduation': audit['eligible'],
         },
-        'semesters': list(by_term.values()),
+        'semesters': [by_term[k] for k in sorted(by_term.keys())],
         'published_results': [
             {
-                'semester_name': r.semester.semester_name,
+                'semester_name': _result_semester_label(r),
                 'sgpa': str(r.sgpa),
                 'cgpa': str(r.cgpa),
                 'status': r.status,
             }
             for r in results
         ],
+        'cumulative_cgpa': str(student.cgpa),
         'issued_at': timezone.now().date().isoformat(),
         'document_type': 'official_transcript' if student.status == 'graduated' else 'unofficial_transcript',
     }

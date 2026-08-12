@@ -87,7 +87,8 @@ def department_detail(request, department_id):
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated, require_any_permission(
-    'system.admin_access', 'academics.view_program', 'admissions.submit_application', 'enrollments.view_enrollment',
+    'system.admin_access', 'academics.view_program', 'admissions.submit_application',
+    'enrollments.view_enrollment', 'fees.view_fees', 'fees.manage_fees',
 )])
 def list_programs(request):
     programs = DegreeProgram.objects.select_related('department').all()
@@ -141,6 +142,7 @@ def program_detail(request, program_id):
 @permission_classes([IsAuthenticated, require_any_permission(
     'system.admin_access', 'academics.view_program', 'academics.view_offering',
     'enrollments.view_enrollment', 'attendance.view_attendance',
+    'fees.view_fees', 'fees.manage_fees',
 )])
 def list_semesters(request):
     semesters = Semester.objects.all().order_by('-academic_year', '-semester_type')

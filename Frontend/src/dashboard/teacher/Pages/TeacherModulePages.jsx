@@ -9,7 +9,7 @@ import { listAttendance, markAttendance, nextLectureNumber, teacherLeaves, revie
 import { listNotifications, markNotificationRead, markAllNotificationsRead, listAnnouncements, createAnnouncement, getAnnouncementTargetOptions } from '../../../services/notificationsService';
 import { normalizeList } from '../../../services/api';
 import { listDepartments, listPrograms } from '../../../services/academicsService';
-import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass, TableSearchBar } from '../../shared/helpers';
+import { PageHeader, useTableFilter, TablePagination, LoadingSpinner, EmptyRow, useToast, formatDate, getStatusBadgeClass, TableSearchBar, formatOfferingLabel } from '../../shared/helpers';
 import ModalPortal from '../../shared/ModalPortal';
 import { PlusIcon, BookIcon, ClipboardIcon, FileIcon, BellIcon, XIcon } from '../../Icons';
 
@@ -121,7 +121,10 @@ export const TeacherSectionsPage = () => {
         if (filters.program_id) params.set('program_id', filters.program_id);
         getMyOfferings(token, params.toString())
             .then(d => setItems(normalizeList(d)))
-            .catch(console.error)
+            .catch((e) => {
+                console.error(e);
+                showToast(e.response?.data?.error || 'Failed to load courses', 'error');
+            })
             .finally(() => setLoading(false));
     };
 
@@ -193,17 +196,18 @@ export const TeacherSectionsPage = () => {
                 <TableSearchBar search={search} onSearchChange={(v) => { setSearch(v); setPage(1); }} placeholder="Search course, department, program..." />
                 <div className="data-table-wrapper">
                     <table className="data-table">
-                        <thead><tr><th>Sr#</th><th>Code</th><th>Course</th><th>Department</th><th>Program</th><th>Enrolled</th><th>Status</th>{tab === 'completed' && <th>Action</th>}</tr></thead>
+                        <thead><tr><th>Sr#</th><th>Code</th><th>Course</th><th>Type</th><th>Department</th><th>Program</th><th>Enrolled</th><th>Status</th>{tab === 'completed' && <th>Action</th>}</tr></thead>
                         <tbody>
-                            {paginated.length === 0 ? <EmptyRow colSpan={tab === 'completed' ? 8 : 7} icon={<BookIcon size={20} />} title={tab === 'completed' ? 'No completed courses' : 'No assigned courses'} subtitle="Courses appear here when assigned by admin." /> : paginated.map((item, i) => (
-                                <tr key={item.offering_id || `${item.course_id}-${item.program_code}`}>
+                            {paginated.length === 0 ? <EmptyRow colSpan={tab === 'completed' ? 9 : 8} icon={<BookIcon size={20} />} title={tab === 'completed' ? 'No completed courses' : 'No assigned courses'} subtitle={tab === 'completed' ? 'Courses appear here after you submit final marks.' : 'Courses appear here when assigned by admin.'} /> : paginated.map((item, i) => (
+                                <tr key={item.offering_id || `${item.course_id}-${item.program_code}-${item.repeat_offering ? 'repeat' : 'regular'}`}>
                                     <td>{(page-1)*pageSize+i+1}</td>
                                     <td><strong>{item.course_code || '—'}</strong></td>
                                     <td>{item.course_name || '—'}</td>
+                                    <td>{item.offering_type_label || (item.repeat_offering ? 'Repeat' : 'Regular')}</td>
                                     <td>{item.department_name || '—'}</td>
                                     <td>{item.program_code || item.program_name || '—'}</td>
                                     <td>{item.enrolled_count ?? 0}</td>
-                                    <td><span className={getStatusBadgeClass(item.marks_unlock_active ? 'active' : (item.marks_locked ? 'completed' : (item.has_offering === false ? 'pending' : 'active')))}>{item.marks_unlock_active ? 'UNLOCKED' : (item.marks_locked ? 'COMPLETED' : (item.has_offering === false ? 'AWAITING ENROLLMENT' : 'ACTIVE'))}</span></td>
+                                    <td><span className={getStatusBadgeClass(item.marks_unlock_active ? 'active' : ((item.teaching_complete || item.marks_locked) ? 'completed' : (item.has_offering === false ? 'pending' : 'active')))}>{item.marks_unlock_active ? 'UNLOCKED' : ((item.teaching_complete || item.marks_locked) ? 'COMPLETED' : (item.has_offering === false ? 'AWAITING ENROLLMENT' : 'ACTIVE'))}</span></td>
                                     {tab === 'completed' && (
                                         <td>
                                             {item.marks_unlock_active ? (
@@ -398,7 +402,7 @@ export const TeacherAttendancePage = () => {
                                         <option value="">Select course</option>
                                         {sections.map(s => (
                                             <option key={s.offering_id || s.section_id || s.course_id} value={s.offering_id || s.section_id || ''}>
-                                                {s.course_code} — {s.course_name || s.program_code || 'Course'}
+                                                {formatOfferingLabel(s)}
                                             </option>
                                         ))}
                                     </select>
@@ -499,7 +503,17 @@ export const TeacherExaminationsPage = () => {
     useEffect(() => {
         if (!token) return;
         getMyOfferingsForMarks(token)
-            .then(d => setSections(normalizeList(d)))
+            .then(d => {
+                const list = normalizeList(d);
+                setSections(list);
+                if (list.length > 0) {
+                    setSelectedOffering(String(list[0].offering_id || list[0].section_id || ''));
+                }
+            })
+            .catch((e) => {
+                console.error(e);
+                showToast(e.response?.data?.error || 'Failed to load courses for marks', 'error');
+            })
             .finally(() => setLoading(false));
     }, [token]);
 
@@ -529,19 +543,37 @@ export const TeacherExaminationsPage = () => {
         setSelectedExam(exam);
         setShowMarksModal(true);
         setLockStatus(null);
+        setStudents([]);
+        setMarksForm({});
         try {
             const offeringId = exam.offering || exam.section || selectedOffering;
             const [marksData, secStudents, lockData] = await Promise.all([
                 listMarks(exam.exam_id, token),
-                offeringId ? getOfferingStudents(offeringId, token) : Promise.resolve([]),
+                offeringId ? getOfferingStudents(offeringId, token, '', true) : Promise.resolve([]),
                 getMarksLockStatus({ exam_id: exam.exam_id }, token),
             ]);
             const markList = normalizeList(marksData);
+            const roster = Array.isArray(secStudents) ? secStudents : [];
+            const rosterIds = new Set(roster.map(s => s.student_id));
+            const mergedStudents = [...roster];
+            markList.forEach(m => {
+                if (m.student != null && !rosterIds.has(m.student)) {
+                    mergedStudents.push({
+                        student_id: m.student,
+                        registration_number: m.student_reg || '—',
+                        username: m.student_username || m.student_reg || `Student ${m.student}`,
+                    });
+                    rosterIds.add(m.student);
+                }
+            });
+            mergedStudents.sort((a, b) => (
+                (a.registration_number || '').localeCompare(b.registration_number || '')
+            ));
             setMarks(markList);
-            setStudents(Array.isArray(secStudents) ? secStudents : []);
+            setStudents(mergedStudents);
             setLockStatus(lockData);
             const form = {};
-            (Array.isArray(secStudents) ? secStudents : []).forEach(s => {
+            mergedStudents.forEach(s => {
                 const existing = markList.find(m => m.student === s.student_id);
                 form[s.student_id] = existing?.obtained_marks ?? '';
             });
@@ -700,7 +732,7 @@ export const TeacherExaminationsPage = () => {
                         <option value="">Select course to begin</option>
                         {sections.map(s => (
                             <option key={s.offering_id || s.section_id} value={s.offering_id || s.section_id}>
-                                {s.course_code} — {s.course_name || s.program_code || 'Course'}
+                                {formatOfferingLabel(s)}
                                 {s.marks_unlock_active ? ' (unlocked for edit)' : ''}
                             </option>
                         ))}

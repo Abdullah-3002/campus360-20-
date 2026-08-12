@@ -2,6 +2,19 @@ import { apiGet, apiPost } from './api';
 
 const BASE = '/enrollments';
 
+/** Visible course rows (regular + approved repeat) for the current semester enrollment payload. */
+export const flattenActiveEnrollments = (data) => {
+    const enrollments = Array.isArray(data) ? data : (data?.enrollments || []);
+    return enrollments.flatMap(e =>
+        (e.course_registrations || [])
+            .filter(r => r.status === 'registered')
+            .map(r => ({
+                ...r,
+                semester_name: r.semester_label || r.semester_name || (r.curriculum_semester != null ? `Semester ${r.curriculum_semester}` : e.semester_label || e.semester_name),
+            }))
+    );
+};
+
 export const listEnrollments = (token, params = '') => apiGet(`${BASE}/${params}`, token);
 export const myEnrollments = (token) => apiGet(`${BASE}/me/`, token);
 export const getMyFailedCourses = (token) => apiGet(`${BASE}/repeat-requests/failed/`, token);
@@ -15,8 +28,8 @@ export const reviewRepeatRequest = (requestId, action, token, remarks = '') =>
 export const getSemesterProgress = (token, curriculumSemester) =>
   apiGet(`${BASE}/academic-progress/semester/?curriculum_semester=${curriculumSemester}`, token);
 
-export const getRepeatProgress = (token) =>
-  apiGet(`${BASE}/academic-progress/repeat/`, token);
+export const getRepeatProgress = (token, curriculumSemester) =>
+  apiGet(`${BASE}/academic-progress/repeat/?curriculum_semester=${curriculumSemester}`, token);
 
 export const promoteSemesterBatch = (token, curriculumSemester) =>
   apiPost(`${BASE}/academic-progress/promote/`, { curriculum_semester: curriculumSemester }, token);

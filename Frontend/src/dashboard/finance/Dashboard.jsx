@@ -10,7 +10,7 @@ import {
     PageHeader, useToast, LoadingSpinner, useTableFilter,
     TablePagination, EmptyRow, TableSearchBar, getStatusBadgeClass,
 } from '../shared/helpers';
-import { listDepartments, listPrograms, listSemesters } from '../../services/academicsService';
+import { listDepartments, listPrograms } from '../../services/academicsService';
 import { normalizeList } from '../../services/api';
 import { getFinanceDashboard, listChallans, markAdmissionPaid, markChallanPaid } from '../../services/financeService';
 import { FileTextIcon, LayoutDashboardIcon, ShieldIcon } from '../Icons';
@@ -27,7 +27,6 @@ const FinanceFeesContent = ({ tab }) => {
     const [data, setData] = useState({ new_admissions: [], enrolled_students: [], summary: {} });
     const [departments, setDepartments] = useState([]);
     const [programs, setPrograms] = useState([]);
-    const [semesters, setSemesters] = useState([]);
     const [filters, setFilters] = useState({ department: '', program: '', semester: '', curriculum_semester: '' });
     const [pendingOnly, setPendingOnly] = useState(true);
 
@@ -56,7 +55,6 @@ const FinanceFeesContent = ({ tab }) => {
     useEffect(() => {
         if (!token) return;
         listDepartments(token).then(d => setDepartments(normalizeList(d))).catch(console.error);
-        listSemesters(token).then(d => setSemesters(normalizeList(d))).catch(console.error);
     }, [token]);
 
     useEffect(() => {
@@ -108,11 +106,6 @@ const FinanceFeesContent = ({ tab }) => {
             </select>
             {tab === 'enrolled' && (
                 <>
-                    <select className="field-input field-select" value={filters.semester}
-                        onChange={e => setFilters(f => ({ ...f, semester: e.target.value }))}>
-                        <option value="">All academic terms</option>
-                        {semesters.map(s => <option key={s.semester_id} value={s.semester_id}>{s.semester_name}</option>)}
-                    </select>
                     <select className="field-input field-select" value={filters.curriculum_semester}
                         onChange={e => setFilters(f => ({ ...f, curriculum_semester: e.target.value }))}>
                         <option value="">All semesters</option>
@@ -194,7 +187,7 @@ const FinanceFeesContent = ({ tab }) => {
                             <div className="data-table-wrapper">
                                 <table className="data-table">
                                     <thead>
-                                        <tr><th>Sr#</th><th>Reg #</th><th>Student</th><th>Department</th><th>Program</th><th>Sem</th><th>Challan</th><th>Status</th><th>Action</th></tr>
+                                        <tr><th>Sr#</th><th>Reg #</th><th>Student</th><th>Department</th><th>Program</th><th>Fee Sem</th><th>Challan</th><th>Status</th><th>Action</th></tr>
                                     </thead>
                                     <tbody>
                                         {enrolledFilter.paginated.length === 0 ? (
@@ -206,7 +199,10 @@ const FinanceFeesContent = ({ tab }) => {
                                                 <td>{row.student_name}</td>
                                                 <td>{row.department_name || '—'}</td>
                                                 <td>{row.program_name}</td>
-                                                <td>{row.current_semester}</td>
+                                                <td>
+                                                    {row.curriculum_semester ?? row.current_semester}
+                                                    {row.promotion_pending ? ' (promotion)' : ''}
+                                                </td>
                                                 <td>{row.challan_number || '—'}</td>
                                                 <td><span className={getStatusBadgeClass(row.fee_status)}>{row.fee_status?.toUpperCase()}</span></td>
                                                 <td>

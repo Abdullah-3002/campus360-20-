@@ -23,10 +23,15 @@ class DegreeProgramSerializer(serializers.ModelSerializer):
 
 
 class SemesterSerializer(serializers.ModelSerializer):
+    semester_name = serializers.SerializerMethodField()
+
     class Meta:
         model = Semester
         fields = '__all__'
         read_only_fields = ['semester_id', 'created_at']
+
+    def get_semester_name(self, obj):
+        return 'Active Session' if obj.is_current else obj.semester_name
 
 
 class CourseSerializer(serializers.ModelSerializer):
